@@ -107,5 +107,13 @@ if ! command -v java >/dev/null 2>&1; then
 fi
 
 ensure_jar
-export GRADLE_PROJECT_DIR="${GRADLE_PROJECT_DIR:-${PWD}}"
+
+if [[ -z "${GRADLE_PROJECT_DIR:-}" ]]; then
+  if PROJECT_ROOT="$(git -C "${PLUGIN_ROOT}" rev-parse --show-toplevel 2>/dev/null)"; then
+    GRADLE_PROJECT_DIR="${PROJECT_ROOT}"
+  else
+    GRADLE_PROJECT_DIR="${PWD}"
+  fi
+fi
+export GRADLE_PROJECT_DIR
 exec java -jar "${STABLE_JAR_PATH}"
