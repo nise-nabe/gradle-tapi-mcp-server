@@ -20,40 +20,47 @@
 - Build uses `gradle/libs.versions.toml`, `dependencyResolutionManagement` with `FAIL_ON_PROJECT_REPOS`, JVM Test Suites (JUnit 5), Configuration Cache, and Isolated Projects (`org.gradle.isolated-projects=true`).
 - Multi-module: root MCP server plus `:dependency-sources-core` / `:dependency-sources-mcp` for dependency-sources name locate and `:resolution-model` for `ResolutionResult` tooling models; feature subpackages (`build`, `cache`, `connection`, `model`, `protocol`, `server`, `dependency`) under `com.example.gradle.mcp`; MCP tool definitions live in each feature package with shared helpers in `protocol`; `build-logic` deferred until further need arises.
 - `gradle-wrapper.jar` is explicitly un-ignored so clones can run `./gradlew`.
-- Cursor Cloud bootstraps via `.cursor/environment.json` → `.cursor/install.sh` (release JAR download, gh symlink, JDK 17/21).
+- Cursor Cloud bootstraps via `.cursor/environment.json` → `.cursor/install.sh` (APM deployment, gh symlink, JDK 17/21); the Gradle MCP launcher downloads its release JAR lazily.
 - Agent skill at `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/` (install via Cursor/Codex/Copilot marketplace or `devin plugins install nise-nabe/gradle-tapi-mcp-server#plugins/gradle-tapi-mcp`, or copy to `~/.cursor/skills/` globally) documents token-efficient MCP workflows: prefer `gradle_get_project_overview`; use `gradle_get_build_cache_status` for cache settings; task lists omitted unless `includeTasks=true`; run output omitted by default (`includeOutput=false`; outcome/buildSummary only). Dependency-sources index → search → read workflow (with JSON examples) lives in `docs/dependency-sources.md`. Idea keep-set is the current project's attached sources; other versions / Kotlin / plugin GAVs use `artifacts[]` + `downloadSources: true` (do not list Gradle user home).
-- Agent skill at `skills/release/` (summary in `.cursor/skills/release/SKILL.md`) documents the GitHub release workflow: version bump PR (including marketplace / plugin `version`), JAR build, tag, Release asset upload, then `install.sh` / `server-release.json` SHA-256.
+- Agent skill at `.apm/skills/release/` documents the GitHub release workflow: version bump PR (including marketplace / plugin `version`), JAR build, tag, Release asset upload, then `server-release.json` SHA-256.
 - MCP server holds a **connection pool** keyed by canonical project path, refcounted per MCP session (`holders` in `GradleConnectionManager`); `gradle_connect` ensures a project without disconnecting others and becomes the session's default project (`SessionProjectContext`). Optional `projectDirectory` on tools resolves to the session default → session-known projects → `GRADLE_PROJECT_DIR`. `gradle_disconnect` without args releases the session default only (`all: true` closes everything); session-scoped views (connection status, build list/status/cancel) never reach other sessions' projects. `X-Gradle-Project-Dir` on the streamable-HTTP initialize binds a project per session.
 - Startup auto-connect runs **detached** so `initialize` is never blocked by a first-time Gradle distribution download; `captureProtocolStdout()` (server package) redirects `System.out` (where the Tooling API wrapper installer writes download progress) to stderr so stdio stdout stays JSON-only. `gradle_connection_status` reports `connecting: true` while a connect/download is in flight; `gradle_connect` forwards FILE_DOWNLOAD progress as log notifications and wires request cancellation to the Tooling API `CancellationToken`.
 - MCP tool errors use structured `McpException` with `McpErrorCode` (`NOT_CONNECTED`, `BUILD_ALREADY_RUNNING`, `BUILD_QUEUE_FULL`, `INVALID_ARGUMENT`, `PROJECT_NOT_FOUND`, `BUILD_FAILED`, `INTERNAL_ERROR`); `mapExceptionToErrorCode` maps legacy `IllegalStateException` messages.
 - Tool registration can be limited at startup with `--tools=<list>` or `GRADLE_TAPI_TOOLS` (CLI wins; blank env is unset). Entries are exact tool names and/or profiles (`all`, `minimal` in `McpToolProfiles`); default is every tool. Unknown names and an empty selection fail startup on stderr (stdout stays JSON-RPC). Resources stay registered because they call payload functions directly.
 - Long Gradle builds: set `background=true` on `gradle_run_tasks`/`gradle_run_tests`, then poll `gradle_get_build_status` (prefer plain short polls; `waitUntilComplete` is server-side only and capped—do not rely on one long wait vs MCP client timeouts); a second background run for the same project enqueues (`queueIfBusy` defaults true); call `gradle_cancel_build` to stop unneeded background runs.
-- Cursor MCP config (`.cursor/mcp.json`) launches the JAR from `~/.local/share/gradle-tapi-mcp-server/gradle-tapi-mcp-server.jar` with `GRADLE_PROJECT_DIR=${workspaceFolder}`; global `~/.cursor/mcp.json` works for other Gradle projects using a release JAR.
-- After MCP server code changes, rebuild the JAR (`./gradlew jar` or re-run `.cursor/install.sh`) and restart MCP servers in Cursor.
+- Generated Cursor MCP config (`.cursor/mcp.json`) launches `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`; the launcher downloads the checksummed release JAR and defaults `GRADLE_PROJECT_DIR` to the process working directory. Global `~/.cursor/mcp.json` works for other Gradle projects using a release JAR.
+- After MCP server code changes, rebuild the JAR with `./gradlew jar` and restart MCP servers in Cursor.
 - `main` is branch-protected; push feature branches and open PRs instead of pushing directly to `main`.
 
 ## Cursor Cloud specific instructions
 
 Kotlin/JVM MCP server (stdio) with optional `:dependency-sources-*` modules. No web UI, Docker, or dedicated lint task.
 
+### Agent primitives (Microsoft APM)
+
+- Canonical skills live in `.apm/skills/`. APM generates `.agents/skills/`, `.cursor/mcp.json`, `.mcp.json`, and `.github/copilot/settings.json` during environment bootstrap; these generated files are intentionally not committed. The pre-existing `.agents/plugins/marketplace.json` is a source-controlled Codex marketplace catalog, not an APM output. Devin is served by the shared `.agents/skills/` layout rather than a separate APM target.
+- Edit skills only under `.apm/skills/`. Do not edit generated `.agents/skills/` copies directly. After editing, run `apm install` and commit only canonical files plus `apm.yml` / `apm.lock.yaml` changes.
+- Generic workflow skills come from `nise-nabe/agent-workflows`; official Gradle skills come from path-scoped `gradle/gradle-skills` dependencies. Keep server-development rules in this repository.
+- APM v0.39.1 is installed by `bash .github/scripts/install-apm.sh`. Bootstrap and validation use `apm install --frozen`; audit with `apm audit --ci`. In Devin sessions, prefix those commands with `GIT_CONFIG_GLOBAL=/dev/null` if APM rejects the session's GitHub `insteadOf` rewrite.
+
 ### Bootstrap
 
 `.cursor/environment.json` runs `.cursor/install.sh` on every Cloud Agent session:
 
-1. Downloads release JAR (version in `.cursor/install.sh` `GRADLE_TAPI_MCP_VERSION`, currently **0.16.1**) with SHA-256 verification to `~/.local/share/gradle-tapi-mcp-server/gradle-tapi-mcp-server.jar` so MCP can drive this repo's build when needed
+1. Installs APM and deploys locked agent primitives, including generated `.cursor/mcp.json` and `.mcp.json`
 2. Configures `gh` from `/exec-daemon/gh` (optional `GH_TOKEN` / `GITHUB_TOKEN` login)
 3. Ensures **JDK 17** for `./gradlew` (toolchain in `build.gradle.kts`; JDK 21+ can run the MCP JAR at runtime)
 
-The `gradle` MCP server is defined in `.cursor/mcp.json`. Token-efficient workflows: `.cursor/skills/gradle-tapi-mcp/SKILL.md` (summary) and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/` (full reference). Release workflow: `.cursor/skills/release/SKILL.md` (summary) and `skills/release/` (full reference). Marketplace catalogs: `.cursor-plugin/marketplace.json` (Cursor), `.agents/plugins/marketplace.json` (Codex), `.github/plugin/marketplace.json` (GitHub Copilot). Devin has no catalog file — it installs the plugin by git-subdir (`owner/repo#plugins/gradle-tapi-mcp`) using `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json`; do not add a repo-root `.devin-plugin/` meta-plugin (the root `AGENTS.md` would become an always-on rule for installers).
+The generated MCP configs launch `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`, which downloads the checksummed release JAR lazily. Token-efficient workflows: `.agents/skills/gradle-tapi-mcp/SKILL.md` (repo summary) and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/` (full reference). Release workflow: `.agents/skills/release/SKILL.md`. Marketplace catalogs: `.cursor-plugin/marketplace.json` (Cursor), `.agents/plugins/marketplace.json` (Codex), `.github/plugin/marketplace.json` (GitHub Copilot). Devin has no catalog file — it installs the plugin by git-subdir (`owner/repo#plugins/gradle-tapi-mcp`) using `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json`; do not add a repo-root `.devin-plugin/` meta-plugin (the root `AGENTS.md` would become an always-on rule for installers).
 
 ### Token-efficient agent workflow
 
 | Layer | Location | Purpose |
 |-------|----------|---------|
 | Always-apply rules | `.cursor/rules/gradle-mcp.mdc`, `agent-workflow.mdc`, `pr-description-format.mdc`, `cloud-github.mdc` | MCP vs shell verify, checkout-first PR work, PR body format, GitHub tooling |
-| Skill router | `.cursor/skills/workflow-router/SKILL.md` | Pick one on-demand skill — avoid loading the wrong playbook |
+| Skill router | `.agents/skills/workflow-router/SKILL.md` | Pick one on-demand skill — avoid loading the wrong playbook |
 | On-demand skills | `issue-to-pr`, `pr-review-response`, `thermo-nuclear-review`, `copilot-review-preflight` | Issue/PR/Thermo workflows with explicit token budgets |
-| Domain skill | `.cursor/skills/gradle-tapi-mcp-server-dev/SKILL.md` | Package placement, MCP tool patterns, test conventions |
+| Domain skill | `.agents/skills/gradle-tapi-mcp-server-dev/SKILL.md` | Package placement, MCP tool patterns, test conventions |
 
 **Server code changes:** verify with shell `./gradlew` (release JAR from bootstrap cannot compile the server you are editing). **Docs-only changes:** canonical verify in `gradle-mcp.mdc` (MCP `gradle_run_tasks` with `background: true` + poll, or `./gradlew build`).
 

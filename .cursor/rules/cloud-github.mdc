@@ -26,4 +26,4 @@ When a skill requires `gh` (CI checks, PR comments, API calls):
 2. Verify: `gh auth status`
 3. If either step fails, stop — do not loop on missing `gh`. Use ManagePullRequest for PRs or `./gradlew build` for local verification.
 
-Do not install `gh` in agent sessions. See `.cursor/skills/cloud-github/SKILL.md`.
+Do not install `gh` in agent sessions. See `.agents/skills/cloud-github/SKILL.md`.

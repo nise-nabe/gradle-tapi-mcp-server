@@ -7,3 +7,11 @@
 *.iml
 *.jar
 !gradle/wrapper/gradle-wrapper.jar
+# APM dependencies
+apm_modules/
+
+# APM generated deployments
+.agents/skills/
+.cursor/mcp.json
+.github/copilot/settings.json
+.mcp.json

@@ -74,6 +74,6 @@ When bumping the server version, put these in the **version bump PR** (same comm
 - Plugin manifests: `plugins/gradle-tapi-mcp/plugin.json`, `plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json`, `plugins/gradle-tapi-mcp/.codex-plugin/plugin.json`, `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json`
 - `AGENTS.md` JAR path examples (`build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`)
 
-Do **not** bump `.cursor/install.sh` `GRADLE_TAPI_MCP_VERSION` or `plugins/gradle-tapi-mcp/server-release.json` in that PR. After the GitHub Release exists, a SHA PR updates those two files (`version` + SHA-256 together), plus `AGENTS.md` `currently **X.Y.Z**` and `.cursor/skills/gradle-tapi-mcp/SKILL.md` `release vX.Y.Z`, so Cloud / plugin download URLs do not 404.
+Do **not** bump `plugins/gradle-tapi-mcp/server-release.json` in that PR. After the GitHub Release exists, a SHA PR updates its `version` + SHA-256 together with `.apm/skills/gradle-tapi-mcp/SKILL.md` `release vX.Y.Z`, so plugin download URLs do not 404. The committed launcher reads `server-release.json`; `.cursor/install.sh` no longer pins the server JAR.
 
-Follow `.cursor/skills/release/SKILL.md` for the full release workflow.
+Follow `.agents/skills/release/SKILL.md` for the full release workflow.
