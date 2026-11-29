@@ -52,9 +52,10 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 ### Agent docs and release sync (`.cursor/`, `plugins/`, `skills/`, `AGENTS.md`, `README.md`, `docs/`)
 
 - [ ] Version bump PR includes marketplace `metadata.version` / plugin `version` (Cursor + Copilot catalogs) and plugin.json files
-- [ ] `install.sh` / `server-release.json` version + SHA-256 match the published GitHub Release asset (SHA PR after `gh release create`, not the bump PR)
-- [ ] `.cursor/skills/gradle-tapi-mcp/SKILL.md` and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/SKILL.md` stay in sync when editing MCP workflow docs
-- [ ] New agent workflow skills (`workflow-router`, `thermo-nuclear-review`, etc.) live under `.cursor/skills/` only — no `skills/` or plugin mirror unless the skill is user-installable (like `gradle-tapi-mcp`)
+- [ ] `server-release.json` version + SHA-256 match the published GitHub Release asset (SHA PR after `gh release create`, not the bump PR)
+- [ ] `apm.lock.yaml` is refreshed with `apm install` when canonical skills or `plugins/gradle-tapi-mcp/` files change
+- [ ] `.apm/skills/gradle-tapi-mcp/SKILL.md` and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/SKILL.md` stay in sync when editing MCP workflow docs
+- [ ] Canonical agent workflow skills live under `.apm/skills/`; generated `.agents/skills/` copies are not committed. Generic workflow skills come from `nise-nabe/agent-workflows` instead of local copies
 - [ ] MCP config uses stdio transport; `GRADLE_PROJECT_DIR` documented correctly
 - [ ] Invoke shell scripts via `bash path/to/script.sh` in docs when executable bit may vary
 - [ ] PR description is a feature summary (not a "review fixes" changelog) per `pr-description-format.mdc`
@@ -67,7 +68,7 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 | Wrong package / entry point placement | `gradle-tapi-mcp-server-dev` |
 | Unstructured errors / missing error codes | `gradle-tapi-mcp-server-dev` |
 | Verbose tool output defaults | `gradle-tapi-mcp-server-dev` |
-| install.sh / skill version drift | `release` |
+| server-release.json / skill version drift | `release` |
 | Duplicate skill content (`.cursor/` vs `skills/`) | checklist above |
 
 ## Verification before PR

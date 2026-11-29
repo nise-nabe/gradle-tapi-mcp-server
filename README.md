@@ -14,7 +14,7 @@ The fat JAR is written to `build/libs/gradle-tapi-mcp-server-0.16.1.jar`.
 
 This repository is a plugin marketplace for Cursor, Codex, GitHub Copilot, and Devin. It publishes the `gradle-tapi-mcp` plugin (Gradle Tooling API MCP server plus the token-efficient agent skill).
 
-Requires Java 17+ and `bash`. The plugin launcher downloads the release JAR to `~/.local/share/gradle-tapi-mcp-server/` (same location as `.cursor/install.sh`).
+Requires Java 17+ and `bash`. The plugin launcher downloads the release JAR to `~/.local/share/gradle-tapi-mcp-server/` (same location used by the MCP launcher cache).
 
 ### Cursor
 

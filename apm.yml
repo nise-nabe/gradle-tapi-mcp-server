@@ -1,0 +1,29 @@
+name: gradle-tapi-mcp-server
+version: 0.1.0
+description: Agent primitives for the Gradle Tooling API MCP server repository
+includes: auto
+# Devin reads the shared .agents/skills deployment produced by the copilot/cursor targets.
+targets: [copilot, cursor]
+dependencies:
+  apm:
+    # Native local plugin package so GitHub Copilot receives the Gradle MCP plugin registration.
+    - path: ./plugins/gradle-tapi-mcp
+    - git: nise-nabe/agent-workflows
+      path: plugins/agent-workflows
+      ref: main
+    - git: gradle/gradle-skills
+      path: skills/gradle-best-practices
+      ref: main
+    - git: gradle/gradle-skills
+      path: skills/gradle-wrapper-upgrade
+      ref: main
+  mcp:
+    # This repository is the Gradle MCP provider. Use the committed launcher so
+    # local server builds are never driven by a JAR built from the same workspace.
+    # The launcher downloads the checksummed release JAR lazily when MCP starts.
+    - name: gradle
+      registry: false
+      transport: stdio
+      command: bash
+      args: [plugins/gradle-tapi-mcp/scripts/run-mcp.sh]
+      tools: ['*']
