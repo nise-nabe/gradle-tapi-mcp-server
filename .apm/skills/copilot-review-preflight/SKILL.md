@@ -53,6 +53,7 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 
 - [ ] Version bump PR includes marketplace `metadata.version` / plugin `version` (Cursor + Copilot catalogs) and plugin.json files
 - [ ] `server-release.json` version + SHA-256 match the published GitHub Release asset (SHA PR after `gh release create`, not the bump PR)
+- [ ] `apm.lock.yaml` is refreshed with `apm install` when canonical skills or `plugins/gradle-tapi-mcp/` files change
 - [ ] `.apm/skills/gradle-tapi-mcp/SKILL.md` and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/SKILL.md` stay in sync when editing MCP workflow docs
 - [ ] Canonical agent workflow skills live under `.apm/skills/`; generated `.agents/skills/` copies are not committed. Generic workflow skills come from `nise-nabe/agent-workflows` instead of local copies
 - [ ] MCP config uses stdio transport; `GRADLE_PROJECT_DIR` documented correctly

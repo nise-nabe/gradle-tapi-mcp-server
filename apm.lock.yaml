@@ -10,11 +10,11 @@ dependencies:
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:ed8b5f302c5fd0175bb79e46cad0f92689038b98ee3ca80c996d9dd27f742913
+  content_hash: sha256:645b258904a88dd789a5261b415ca8ba67e56345fcbe273a1dbeda4151895149
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
-    fingerprint: sha256:ed8b5f302c5fd0175bb79e46cad0f92689038b98ee3ca80c996d9dd27f742913
+    fingerprint: sha256:645b258904a88dd789a5261b415ca8ba67e56345fcbe273a1dbeda4151895149
     marketplace:
       name: apm-p-8ed7f935
       path: ./.agents/plugins
@@ -301,7 +301,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:9794c7edbd9b51ae9c7b5d77e9a5a73553f3d01850319c2883bf86a86d7f8c51
+  content_hash: sha256:ebb6b5d2abe452fff1f619aa76fdc7acc7df72051c81c97eb8c3513d798648e9
 - kind: project-relative
   target: copilot
   value: .agents/skills/github-release
@@ -1039,7 +1039,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:68f46db1fb5c34abe54c03bd76cb6fea273a143a5b92083c6bd15a8d1bcde172
+  content_hash: sha256:851e0efb3b86539a5e85fbb45aaa02043cd35d4d73bd1f7db04b7e745641ae65
 - kind: project-relative
   target: copilot
   value: .agents/skills/thermo-nuclear-review
@@ -1132,8 +1132,8 @@ local_deployed_files:
 - .agents/skills/thermo-nuclear-review
 - .agents/skills/thermo-nuclear-review/SKILL.md
 local_deployed_file_hashes:
-  .agents/skills/copilot-review-preflight/SKILL.md: sha256:9794c7edbd9b51ae9c7b5d77e9a5a73553f3d01850319c2883bf86a86d7f8c51
+  .agents/skills/copilot-review-preflight/SKILL.md: sha256:ebb6b5d2abe452fff1f619aa76fdc7acc7df72051c81c97eb8c3513d798648e9
   .agents/skills/gradle-tapi-mcp-server-dev/SKILL.md: sha256:cce9cda1c7332504d81ba96fdb205fc2143fb04708950a772475914569cc3d88
   .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:542d674732fa6d0898da9095fac0058bd0ac1d5d759f41704b78342083871a27
-  .agents/skills/release/SKILL.md: sha256:68f46db1fb5c34abe54c03bd76cb6fea273a143a5b92083c6bd15a8d1bcde172
+  .agents/skills/release/SKILL.md: sha256:851e0efb3b86539a5e85fbb45aaa02043cd35d4d73bd1f7db04b7e745641ae65
   .agents/skills/thermo-nuclear-review/SKILL.md: sha256:d01593bec302ac9c4cc8e3495ea0816bd7b61b60a6d4ecf2ffec2093c70806b5

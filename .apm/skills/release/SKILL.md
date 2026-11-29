@@ -59,6 +59,7 @@ bump PR で `server-release.json` の **version だけ**先に上げない。Git
 | `plugins/gradle-tapi-mcp/.codex-plugin/plugin.json` | plugin `version` |
 | `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json` | plugin `version` |
 | `AGENTS.md` | JAR パス例（`build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`） |
+| `apm.lock.yaml` | plugin manifest 変更後に `apm install` で更新 |
 
 コミットメッセージ: `chore(release): bump version to X.Y.Z`
 
@@ -89,7 +90,7 @@ sha256sum /tmp/release.jar | awk '{print $1}'
 
 `server-release.json` の SHA は **GitHub Release にアップロードした JAR** と同一であること。
 
-`.apm/skills/` 配下の canonical skill を編集した PR では、コミット前に `apm install` を実行して `apm.lock.yaml` の hash を更新する。`apm install --frozen` は hash が古いままだと失敗する。
+`.apm/skills/` 配下の canonical skill または local APM dependency の `plugins/gradle-tapi-mcp/` を編集した PR では、コミット前に `apm install` を実行して `apm.lock.yaml` の hash を更新する。`apm install --frozen` は hash が古いままだと失敗する。
 
 ## 手順
 
@@ -108,6 +109,8 @@ CI と同等のゲート。失敗時はリリースを止める。
 ```bash
 git checkout -b cursor/release-X.Y.Z-<suffix>
 # build.gradle.kts / README.md / docs/configuration.md / marketplace catalogs / plugin.json / AGENTS.md JAR パスを更新
+# plugin manifests は local APM dependency のため lockfile hash も更新する
+apm install
 git add build.gradle.kts README.md docs/configuration.md \
   .cursor-plugin/marketplace.json \
   .agents/plugins/marketplace.json \
@@ -116,7 +119,7 @@ git add build.gradle.kts README.md docs/configuration.md \
   plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.codex-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.devin-plugin/plugin.json \
-  AGENTS.md
+  AGENTS.md apm.lock.yaml
 git commit -m "chore(release): bump version to X.Y.Z"
 git push -u origin cursor/release-X.Y.Z-<suffix>
 ```
@@ -198,6 +201,7 @@ timeout 5 env GRADLE_PROJECT_DIR=/workspace java -jar /tmp/test.jar </dev/null |
 
 - [ ] `main` で `./gradlew build` 成功
 - [ ] `build.gradle.kts` / `README.md` / `docs/configuration.md` / marketplace catalogs / plugin.json のバージョン一致
+- [ ] plugin 関連ファイルまたは canonical skill を変更した PR で `apm.lock.yaml` を更新済み
 - [ ] bump PR が `main` にマージ済み
 - [ ] `git checkout main && git pull` のあと `./gradlew --no-daemon jar` で fat JAR 生成
 - [ ] `vX.Y.Z` タグを `main` HEAD に push
