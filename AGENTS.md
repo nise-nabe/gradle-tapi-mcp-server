@@ -38,9 +38,9 @@ Kotlin/JVM MCP server (stdio) with optional `:dependency-sources-*` modules. No 
 
 ### Agent primitives (Microsoft APM)
 
-- Canonical skills live in `.apm/skills/`. APM generates `.agents/skills/`, `.cursor/mcp.json`, `.mcp.json`, and `.github/copilot/settings.json` during environment bootstrap; these generated files are intentionally not committed. The pre-existing `.agents/plugins/marketplace.json` is a source-controlled Codex marketplace catalog, not an APM output. Devin is served by the shared `.agents/skills/` layout rather than a separate APM target.
+- Canonical skills live in `.apm/skills/`. APM generates `.agents/skills/`, `.agents/plugins/gradle-tapi-mcp/`, `.cursor/mcp.json`, `.mcp.json`, and `.github/copilot/settings.json` during environment bootstrap; these generated files are intentionally not committed. The pre-existing `.agents/plugins/marketplace.json` is a source-controlled Codex marketplace catalog, not an APM output. Devin is served by the shared `.agents/skills/` layout rather than a separate APM target.
 - Edit skills only under `.apm/skills/`. Do not edit generated `.agents/skills/` copies directly. After editing, run `apm install` and commit only canonical files plus `apm.yml` / `apm.lock.yaml` changes.
-- Generic workflow skills come from `nise-nabe/agent-workflows`; official Gradle skills come from path-scoped `gradle/gradle-skills` dependencies. Keep server-development rules in this repository.
+- Generic workflow skills come from `nise-nabe/agent-workflows`; official Gradle skills come from path-scoped `gradle/gradle-skills` dependencies. The local `plugins/gradle-tapi-mcp` package is also an APM dependency so GitHub Copilot receives its native plugin registration. Keep server-development rules in this repository.
 - APM v0.39.1 is installed by `bash .github/scripts/install-apm.sh`. Bootstrap and validation use `apm install --frozen`; audit with `apm audit --ci`. In Devin sessions, prefix those commands with `GIT_CONFIG_GLOBAL=/dev/null` if APM rejects the session's GitHub `insteadOf` rewrite.
 
 ### Bootstrap

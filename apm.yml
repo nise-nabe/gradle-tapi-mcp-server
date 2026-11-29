@@ -6,6 +6,8 @@ includes: auto
 targets: [copilot, cursor]
 dependencies:
   apm:
+    # Native local plugin package so GitHub Copilot receives the Gradle MCP plugin registration.
+    - path: ./plugins/gradle-tapi-mcp
     - git: nise-nabe/agent-workflows
       path: plugins/agent-workflows
       ref: main

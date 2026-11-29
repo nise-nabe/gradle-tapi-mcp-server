@@ -24,7 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Verify generated deployments are not tracked
-        run: test -z "$(git ls-files .agents/skills .cursor/mcp.json .github/copilot/settings.json .mcp.json)"
+        run: test -z "$(git ls-files .agents/skills .agents/plugins/.claude-plugin .agents/plugins/.gitattributes .agents/plugins/gradle-tapi-mcp .cursor/mcp.json .github/copilot/settings.json .mcp.json)"
       - name: Install Agent Package Manager
         run: bash .github/scripts/install-apm.sh
       - name: Verify locked deployment

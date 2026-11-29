@@ -12,6 +12,9 @@ apm_modules/
 
 # APM generated deployments
 .agents/skills/
+.agents/plugins/.claude-plugin/
+.agents/plugins/.gitattributes
+.agents/plugins/gradle-tapi-mcp/
 .cursor/mcp.json
 .github/copilot/settings.json
 .mcp.json

@@ -47,6 +47,9 @@ jobs:
         run: |
           test -f .mcp.json
           test -f .cursor/mcp.json
+          test -f .github/copilot/settings.json
+          test -x .agents/plugins/gradle-tapi-mcp/scripts/run-mcp.sh
+          grep -q 'gradle-tapi-mcp@' .github/copilot/settings.json
           grep -q 'plugins/gradle-tapi-mcp/scripts/run-mcp.sh' .cursor/mcp.json
 
       - name: Verify Agent Package Manager

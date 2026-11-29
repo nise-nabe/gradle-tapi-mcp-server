@@ -89,6 +89,8 @@ sha256sum /tmp/release.jar | awk '{print $1}'
 
 `server-release.json` の SHA は **GitHub Release にアップロードした JAR** と同一であること。
 
+`.apm/skills/` 配下の canonical skill を編集した PR では、コミット前に `apm install` を実行して `apm.lock.yaml` の hash を更新する。`apm install --frozen` は hash が古いままだと失敗する。
+
 ## 手順
 
 ### 1. 事前確認
@@ -173,8 +175,10 @@ Release アセット公開後、別 PR で `plugins/gradle-tapi-mcp/server-relea
 git checkout -b cursor/cloud-bootstrap-X.Y.Z-<suffix>
 # server-release.json に Release アセットの SHA-256 を書く
 # .apm/skills/gradle-tapi-mcp/SKILL.md の release vX.Y.Z を合わせる
+# canonical skill を編集したので lockfile hash も更新する
+apm install
 git add plugins/gradle-tapi-mcp/server-release.json \
-  .apm/skills/gradle-tapi-mcp/SKILL.md
+  .apm/skills/gradle-tapi-mcp/SKILL.md apm.lock.yaml
 git commit -m "chore(cloud): update launcher metadata for release vX.Y.Z"
 ```
 
