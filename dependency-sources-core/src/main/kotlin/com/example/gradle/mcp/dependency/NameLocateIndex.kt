@@ -15,8 +15,9 @@ object IndexFormat {
      * v3: postings.bin uses offset table + mmap-backed blobs; occurrence payloads unchanged.
      * v4: IdentifierLexer precision fixes (nested comments, backtick names, shebang, CR endings)
      *     change emitted tokens/positions; binary layout unchanged but indexes must rebuild.
+     * v5: occurrence postings gap-encode lines and same-line columns within each document.
      */
-    const val VERSION: Int = 4
+    const val VERSION: Int = 5
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 
@@ -301,11 +302,13 @@ class NameLocateIndex private constructor(
         ): NameLocateIndex {
             val dictionary = NameDictionary()
             val documents = ArrayList<DocMeta>()
-            val postingBuilder = ArrayList<ArrayList<OccPos>>()
+            val postingEncoders = ArrayList<OccurrencePostingEncoder?>()
 
-            fun ensurePosting(nameId: Int): ArrayList<OccPos> {
-                while (postingBuilder.size <= nameId) postingBuilder.add(ArrayList())
-                return postingBuilder[nameId]
+            fun ensurePostingEncoder(nameId: Int): OccurrencePostingEncoder {
+                while (postingEncoders.size <= nameId) postingEncoders.add(null)
+                return postingEncoders[nameId] ?: OccurrencePostingEncoder().also {
+                    postingEncoders[nameId] = it
+                }
             }
 
             for (member in members) {
@@ -314,7 +317,7 @@ class NameLocateIndex private constructor(
                     documents.add(DocMeta(doc.gav, doc.path))
                     IdentifierLexer.tokenize(doc.text, tokenMode) { name, line, column ->
                         val nameId = dictionary.intern(name)
-                        ensurePosting(nameId).add(OccPos(docId, line, column))
+                        ensurePostingEncoder(nameId).add(docId, line, column)
                     }
                 }
             }
@@ -322,10 +325,11 @@ class NameLocateIndex private constructor(
             val inMemoryEntries = ArrayList<Pair<ByteArray, Int>>(dictionary.size())
             var totalOccurrencesLong = 0L
             for (nameId in 0 until dictionary.size()) {
-                val list = if (nameId < postingBuilder.size) postingBuilder[nameId] else emptyList()
-                val blob = GapEliasDeltaCodec.encodeOccurrences(list)
-                inMemoryEntries.add(blob to list.size)
-                totalOccurrencesLong += list.size.toLong()
+                val encoder = postingEncoders.getOrNull(nameId)
+                val blob = encoder?.finish() ?: ByteArray(0)
+                val count = encoder?.count ?: 0
+                inMemoryEntries.add(blob to count)
+                totalOccurrencesLong += count.toLong()
             }
             require(totalOccurrencesLong in 0L..Int.MAX_VALUE.toLong()) {
                 "occurrence count $totalOccurrencesLong does not fit in Int"
