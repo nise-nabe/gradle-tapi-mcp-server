@@ -112,3 +112,5 @@ Then read a snippet:
 ```
 
 Agent skill summaries: `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/SKILL.md` and `reference.md`.
+
+Deep dive and measurements: [design/dependency-sources-inverted-index.md](design/dependency-sources-inverted-index.md) (Japanese). Regenerate the benchmark JSON with `scripts/measure_dependency_index.py`.
