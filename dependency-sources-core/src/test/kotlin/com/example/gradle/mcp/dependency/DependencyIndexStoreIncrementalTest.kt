@@ -4,6 +4,7 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import java.nio.file.Files
 
 class DependencyIndexStoreIncrementalTest {
     @TempDir
@@ -119,6 +120,36 @@ class DependencyIndexStoreIncrementalTest {
             actual shouldBe expected
         }
         direct.close()
+    }
+
+
+
+    @Test
+    fun `stale shard sweep deletes symlinks without deleting their targets`() {
+        val first = File(tempDir, "symlink-first").apply { mkdirs() }
+        val second = File(tempDir, "symlink-second").apply { mkdirs() }
+        File(first, "A.kt").writeText("class Alpha\n")
+        File(second, "B.kt").writeText("class Beta\n")
+        val project = File(tempDir, "symlink-project").apply { mkdirs() }
+        val shardRoot = File(project, ".gradle/mcp-dependency-sources/idents.members").apply { mkdirs() }
+        val outside = File(tempDir, "outside-cache").apply { mkdirs() }
+        val outsideFile = File(outside, "keep.txt").apply { writeText("keep") }
+        val staleShardLink = File(shardRoot, "a".repeat(64))
+        Files.createSymbolicLink(staleShardLink.toPath(), outside.toPath())
+        val staleTime = System.currentTimeMillis() - 8L * 24 * 60 * 60 * 1000
+        outside.setLastModified(staleTime)
+
+        DependencyIndexStore().index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(first), SourcePathRef(second)),
+            ),
+            connection = null,
+        )
+
+        outsideFile.isFile shouldBe true
+        Files.exists(staleShardLink.toPath()) shouldBe false
     }
 
 
