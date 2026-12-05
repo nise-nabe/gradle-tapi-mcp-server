@@ -401,6 +401,66 @@ class NameLocateIndex private constructor(
         }
 
         /**
+         * Merges member-local indexes into one index without re-reading source text.
+         * Used for incremental rebuilds: unchanged members reuse their persisted postings,
+         * while document IDs are remapped into the whole keep-set's document order.
+         */
+        fun mergeMemberIndexes(
+            shards: List<NameLocateIndex>,
+            tokenMode: TokenMode,
+            fingerprint: String,
+            keepSetMode: String,
+        ): NameLocateIndex {
+            require(shards.all { it.tokenMode == tokenMode }) { "member index tokenMode mismatch" }
+            val dictionary = NameDictionary()
+            val documents = ArrayList<DocMeta>()
+            val postingEncoders = ArrayList<OccurrencePostingEncoder?>()
+
+            fun ensurePostingEncoder(nameId: Int): OccurrencePostingEncoder {
+                while (postingEncoders.size <= nameId) postingEncoders.add(null)
+                return postingEncoders[nameId] ?: OccurrencePostingEncoder().also {
+                    postingEncoders[nameId] = it
+                }
+            }
+
+            for (shard in shards) {
+                val docIdOffset = documents.size
+                documents.addAll(shard.documents)
+                for (name in shard.dictionary.names()) {
+                    val targetNameId = dictionary.intern(name)
+                    val sourceNameId = shard.dictionary.lookup(name) ?: continue
+                    val posting = shard.postings.postingAt(sourceNameId) ?: continue
+                    posting.forEachOccurrence(shard.documents.size, null) { localDocId, line, column ->
+                        ensurePostingEncoder(targetNameId).add(docIdOffset + localDocId, line, column)
+                        true
+                    }
+                }
+            }
+
+            val inMemoryEntries = ArrayList<Pair<ByteArray, Int>>(dictionary.size())
+            var totalOccurrencesLong = 0L
+            for (nameId in 0 until dictionary.size()) {
+                val encoder = postingEncoders.getOrNull(nameId)
+                val blob = encoder?.finish() ?: ByteArray(0)
+                val count = encoder?.count ?: 0
+                inMemoryEntries.add(blob to count)
+                totalOccurrencesLong += count.toLong()
+            }
+            require(totalOccurrencesLong in 0L..Int.MAX_VALUE.toLong()) {
+                "occurrence count $totalOccurrencesLong does not fit in Int"
+            }
+            return NameLocateIndex(
+                tokenMode = tokenMode,
+                fingerprint = fingerprint,
+                keepSetMode = keepSetMode,
+                dictionary = dictionary,
+                documents = documents,
+                postings = PostingsTable.InMemory(inMemoryEntries),
+                occurrenceCount = totalOccurrencesLong.toInt(),
+            )
+        }
+
+        /**
          * Load an on-disk index when present and compatible.
          *
          * Returns null when the directory or manifest is missing, or when fingerprint/tokenMode
@@ -539,6 +599,19 @@ object KeepSetFingerprint {
             appendFileFingerprint(digest, member.fingerprintFile)
             digest.update(0)
         }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Fingerprint for one member, independent of the rest of the keep-set. */
+    fun computeMember(tokenMode: TokenMode, member: KeepSetMember): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(IndexFormat.VERSION.toString().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(tokenMode.wireName().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(member.gav.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        appendFileFingerprint(digest, member.fingerprintFile)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 

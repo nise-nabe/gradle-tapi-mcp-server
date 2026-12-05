@@ -145,7 +145,7 @@ class DependencySourcesFacade(
         val result = store.index(request, keepSet)
 
         val stats = result.stats
-        return linkedMapOf(
+        val response = linkedMapOf(
             "cacheHit" to stats.cacheHit,
             "formatVersion" to stats.formatVersion,
             "tokenMode" to stats.tokenMode.wireName(),
@@ -159,6 +159,10 @@ class DependencySourcesFacade(
             "downloadedSources" to keepSet.downloadedGavs,
             "projectPath" to request.projectPath,
         )
+        if (result.reusedMemberCount != null) {
+            response["reusedMemberCount"] = result.reusedMemberCount
+        }
+        return response
     }
 
     fun search(args: Map<String, Any>, access: DependencySourcesGradleAccess): Map<String, Any?> {
