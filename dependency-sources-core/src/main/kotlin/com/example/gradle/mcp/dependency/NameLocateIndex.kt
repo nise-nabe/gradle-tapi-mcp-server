@@ -401,6 +401,66 @@ class NameLocateIndex private constructor(
         }
 
         /**
+         * Merges member-local indexes into one index without re-reading source text.
+         * Used for incremental rebuilds: unchanged members reuse their persisted postings,
+         * while document IDs are remapped into the whole keep-set's document order.
+         */
+        internal fun mergeMemberIndexes(
+            shards: List<NameLocateIndex>,
+            tokenMode: TokenMode,
+            fingerprint: String,
+            keepSetMode: String,
+        ): NameLocateIndex {
+            require(shards.all { it.tokenMode == tokenMode }) { "member index tokenMode mismatch" }
+            val dictionary = NameDictionary()
+            val documents = ArrayList<DocMeta>()
+            val postingEncoders = ArrayList<OccurrencePostingEncoder?>()
+
+            fun ensurePostingEncoder(nameId: Int): OccurrencePostingEncoder {
+                while (postingEncoders.size <= nameId) postingEncoders.add(null)
+                return postingEncoders[nameId] ?: OccurrencePostingEncoder().also {
+                    postingEncoders[nameId] = it
+                }
+            }
+
+            for (shard in shards) {
+                val docIdOffset = documents.size
+                documents.addAll(shard.documents)
+                for (name in shard.dictionary.names()) {
+                    val targetNameId = dictionary.intern(name)
+                    val sourceNameId = shard.dictionary.lookup(name) ?: continue
+                    val posting = shard.postings.postingAt(sourceNameId) ?: continue
+                    posting.forEachOccurrence(shard.documents.size, null) { localDocId, line, column ->
+                        ensurePostingEncoder(targetNameId).add(docIdOffset + localDocId, line, column)
+                        true
+                    }
+                }
+            }
+
+            val inMemoryEntries = ArrayList<Pair<ByteArray, Int>>(dictionary.size())
+            var totalOccurrencesLong = 0L
+            for (nameId in 0 until dictionary.size()) {
+                val encoder = postingEncoders.getOrNull(nameId)
+                val blob = encoder?.finish() ?: ByteArray(0)
+                val count = encoder?.count ?: 0
+                inMemoryEntries.add(blob to count)
+                totalOccurrencesLong += count.toLong()
+            }
+            require(totalOccurrencesLong in 0L..Int.MAX_VALUE.toLong()) {
+                "occurrence count $totalOccurrencesLong does not fit in Int"
+            }
+            return NameLocateIndex(
+                tokenMode = tokenMode,
+                fingerprint = fingerprint,
+                keepSetMode = keepSetMode,
+                dictionary = dictionary,
+                documents = documents,
+                postings = PostingsTable.InMemory(inMemoryEntries),
+                occurrenceCount = totalOccurrencesLong.toInt(),
+            )
+        }
+
+        /**
          * Load an on-disk index when present and compatible.
          *
          * Returns null when the directory or manifest is missing, or when fingerprint/tokenMode
@@ -524,7 +584,20 @@ class NameLocateIndex private constructor(
 }
 
 object KeepSetFingerprint {
-    fun compute(tokenMode: TokenMode, keepSetMode: String, members: List<KeepSetMember>): String {
+    internal data class DetailedFingerprint(
+        val keepSetFingerprint: String,
+        val memberFingerprints: Map<KeepSetMember, String>,
+    )
+
+    fun compute(tokenMode: TokenMode, keepSetMode: String, members: List<KeepSetMember>): String =
+        computeDetailed(tokenMode, keepSetMode, members).keepSetFingerprint
+
+    internal fun computeDetailed(
+        tokenMode: TokenMode,
+        keepSetMode: String,
+        members: List<KeepSetMember>,
+    ): DetailedFingerprint {
+        val memberFingerprints = members.associateWith { member -> computeMember(tokenMode, member) }
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(IndexFormat.VERSION.toString().toByteArray(Charsets.UTF_8))
         digest.update(0)
@@ -536,9 +609,25 @@ object KeepSetFingerprint {
         for (member in sorted) {
             digest.update(member.gav.toByteArray(Charsets.UTF_8))
             digest.update(0)
-            appendFileFingerprint(digest, member.fingerprintFile)
+            digest.update(memberFingerprints.getValue(member).toByteArray(Charsets.UTF_8))
             digest.update(0)
         }
+        return DetailedFingerprint(
+            keepSetFingerprint = digest.digest().joinToString("") { "%02x".format(it) },
+            memberFingerprints = memberFingerprints,
+        )
+    }
+
+    /** Fingerprint for one member, independent of the rest of the keep-set. */
+    internal fun computeMember(tokenMode: TokenMode, member: KeepSetMember): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(IndexFormat.VERSION.toString().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(tokenMode.wireName().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(member.gav.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        appendFileFingerprint(digest, member.fingerprintFile)
         return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
@@ -550,12 +639,9 @@ object KeepSetFingerprint {
                 digest.update("missing".toByteArray(Charsets.UTF_8))
                 return
             }
+        val buffer = ByteArray(64 * 1024)
         if (attrs.isRegularFile) {
-            digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
-            digest.update(0)
-            digest.update(attrs.size().toString().toByteArray(Charsets.UTF_8))
-            digest.update(0)
-            digest.update(attrs.lastModifiedTime().toMillis().toString().toByteArray(Charsets.UTF_8))
+            appendRegularFileFingerprint(digest, file, attrs.size(), buffer)
             return
         }
         digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
@@ -578,15 +664,32 @@ object KeepSetFingerprint {
             }
             .sortedBy { it.first.absolutePath }
             .forEach { (child, childAttrs) ->
-                digest.update(child.absolutePath.toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                digest.update(childAttrs.size().toString().toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                digest.update(
-                    childAttrs.lastModifiedTime().toMillis().toString().toByteArray(Charsets.UTF_8),
-                )
-                digest.update(0)
+                appendRegularFileFingerprint(digest, child, childAttrs.size(), buffer)
             }
+    }
+
+    private fun appendRegularFileFingerprint(
+        digest: MessageDigest,
+        file: File,
+        size: Long,
+        buffer: ByteArray,
+    ) {
+        digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(size.toString().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        try {
+            Files.newInputStream(file.toPath()).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) digest.update(buffer, 0, read)
+                }
+            }
+        } catch (error: IOException) {
+            digest.update("unreadable".toByteArray(Charsets.UTF_8))
+        }
+        digest.update(0)
     }
 }
 

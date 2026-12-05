@@ -28,6 +28,8 @@ Client-supplied paths are confined to the connected project directory and the Gr
 
 Each mode has its own on-disk index under `.gradle/mcp-dependency-sources/<tokenMode>/` (includes `manifest.json` with `formatVersion` and fingerprint). Modes never share an index. Pass `forceReindex: true` to rebuild even on a fingerprint cache hit. Incompatible `formatVersion` values trigger a rebuild.
 
+For multi-member keep-sets, indexing also maintains content-addressed member shards under `.gradle/mcp-dependency-sources/<tokenMode>.members/`. When the keep-set fingerprint changes, unchanged members reuse these shards instead of being lexed again; the index response includes `reusedMemberCount`. `forceReindex: true` bypasses shard reuse. Member shards are internal cache data and add disk usage in exchange for faster incremental rebuilds; shards unused for seven days are swept on later index runs. Fingerprints hash source contents, so replacing a source while preserving its size and modification time still invalidates the affected shard; this correctness check adds source-read overhead before reuse.
+
 ## Keep-set and large projects
 
 By default the index uses the Idea project dependency sources keep-set (can be slow or time out on large monorepos). Prefer one of:

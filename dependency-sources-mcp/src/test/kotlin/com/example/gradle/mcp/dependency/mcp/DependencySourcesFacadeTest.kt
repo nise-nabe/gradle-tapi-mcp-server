@@ -80,6 +80,29 @@ class DependencySourcesFacadeTest {
     }
 
     @Test
+    fun `index response reports reused member count`() {
+        val first = File(tempDir, "reuse-first").apply { mkdirs() }
+        val second = File(tempDir, "reuse-second").apply { mkdirs() }
+        File(first, "A.kt").writeText("class Alpha\n")
+        val changing = File(second, "B.kt")
+        changing.writeText("class Beta\n")
+        val project = File(tempDir, "reuse-project").apply { mkdirs() }
+        val access = StubAccess(project)
+        val facade = DependencySourcesFacade()
+        val args = mapOf(
+            "sourcePaths" to listOf(
+                mapOf("path" to first.absolutePath),
+                mapOf("path" to second.absolutePath),
+            ),
+            "tokenMode" to "idents",
+        )
+        facade.index(args, access)["reusedMemberCount"] shouldBe 0
+
+        changing.writeText("class BetaLonger\n")
+        facade.index(args, access)["reusedMemberCount"] shouldBe 1
+    }
+
+    @Test
     fun `search without index fails with guidance`() {
         val project = File(tempDir, "empty-project").apply { mkdirs() }
         val access = StubAccess(project)

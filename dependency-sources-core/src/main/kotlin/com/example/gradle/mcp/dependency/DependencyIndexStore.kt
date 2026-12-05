@@ -3,6 +3,13 @@ package com.example.gradle.mcp.dependency
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.model.idea.IdeaProject
 import java.io.File
+import java.io.IOException
+import java.nio.file.FileVisitResult
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantReadWriteLock
 import kotlin.concurrent.withLock
@@ -48,6 +55,8 @@ data class SearchMultiRequest(
 data class IndexResult(
     val stats: IndexStats,
     val memberCount: Int,
+    /** Number of member shards reused instead of re-lexed; null when shard reuse was not attempted. */
+    val reusedMemberCount: Int? = null,
 )
 
 data class SearchResult(
@@ -127,11 +136,12 @@ class DependencyIndexStore : AutoCloseable {
         request: IndexRequest,
         keepSet: ResolvedKeepSet,
     ): IndexResult {
-        val fingerprint = KeepSetFingerprint.compute(
+        val fingerprintResult = KeepSetFingerprint.computeDetailed(
             tokenMode = request.tokenMode,
             keepSetMode = keepSet.mode,
             members = keepSet.members,
         )
+        val fingerprint = fingerprintResult.keepSetFingerprint
         val indexDir = resolveIndexDir(request.projectDirectory, request.tokenMode)
         val key = cacheKey(request.projectDirectory, request.tokenMode, indexDir)
 
@@ -177,7 +187,20 @@ class DependencyIndexStore : AutoCloseable {
             }
         }
 
-        val built = NameLocateIndex.build(
+        val shardBuild =
+            if (!request.forceReindex && keepSet.members.size > 1) {
+                buildReusingMemberShards(
+                    projectDirectory = request.projectDirectory,
+                    members = keepSet.members,
+                    tokenMode = request.tokenMode,
+                    fingerprint = fingerprint,
+                    keepSetMode = keepSet.mode,
+                    memberFingerprints = fingerprintResult.memberFingerprints,
+                )
+            } else {
+                null
+            }
+        val built = shardBuild?.index ?: NameLocateIndex.build(
             members = keepSet.members,
             tokenMode = request.tokenMode,
             fingerprint = fingerprint,
@@ -195,6 +218,7 @@ class DependencyIndexStore : AutoCloseable {
         return IndexResult(
             stats = built.stats(indexDir, cacheHit = false),
             memberCount = keepSet.members.size,
+            reusedMemberCount = shardBuild?.reusedMemberCount,
         )
     }
 
@@ -202,6 +226,108 @@ class DependencyIndexStore : AutoCloseable {
         request: IndexRequest,
         connection: ProjectConnection?,
     ): IndexResult = index(request, resolveKeepSet(request, connection))
+
+    private fun sweepStaleMemberShards(shardRoot: File, currentShardNames: Set<String>) {
+        val staleBefore = System.currentTimeMillis() - STALE_MEMBER_SHARD_AGE_MS
+        shardRoot.listFiles()
+            ?.filter {
+                it.isDirectory &&
+                    it.name !in currentShardNames &&
+                    it.name.matches(Regex("[0-9a-f]{64}")) &&
+                    it.lastModified() < staleBefore
+            }
+            ?.forEach { shard -> runCatching { deleteRecursivelyWithoutFollowingSymlinks(shard) } }
+    }
+
+    /** Deletes cache entries without traversing directory symlinks into outside paths. */
+    private fun deleteRecursivelyWithoutFollowingSymlinks(root: File) {
+        val rootPath = root.toPath()
+        if (!Files.exists(rootPath, LinkOption.NOFOLLOW_LINKS)) return
+        Files.walkFileTree(
+            rootPath,
+            object : SimpleFileVisitor<Path>() {
+                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
+                    Files.deleteIfExists(file)
+                    return FileVisitResult.CONTINUE
+                }
+
+                override fun postVisitDirectory(dir: Path, exc: IOException?): FileVisitResult {
+                    if (exc != null) throw exc
+                    Files.deleteIfExists(dir)
+                    return FileVisitResult.CONTINUE
+                }
+            },
+        )
+    }
+
+    private data class MemberShardBuild(
+        val index: NameLocateIndex,
+        val reusedMemberCount: Int,
+    )
+
+    /**
+     * Rebuilds the whole-keep-set index while reusing unchanged member-local postings.
+     * Member shards are content-addressed by their own source fingerprint, so changing one
+     * dependency does not require lexing sources for unchanged dependencies again.
+     */
+    private fun buildReusingMemberShards(
+        projectDirectory: File,
+        members: List<KeepSetMember>,
+        tokenMode: TokenMode,
+        fingerprint: String,
+        keepSetMode: String,
+        memberFingerprints: Map<KeepSetMember, String>,
+    ): MemberShardBuild {
+        val shardRoot = File(
+            projectDirectory,
+            ".gradle/mcp-dependency-sources/${tokenMode.wireName()}.members",
+        )
+        shardRoot.mkdirs()
+        val shards = ArrayList<NameLocateIndex>(members.size)
+        val closeables = mutableSetOf<NameLocateIndex>()
+        val currentShardNames = mutableSetOf<String>()
+        var reusedMemberCount = 0
+        try {
+            for (member in members) {
+                val memberFingerprint = memberFingerprints.getValue(member)
+                val shardDir = File(shardRoot, memberFingerprint)
+                currentShardNames.add(memberFingerprint)
+                val loaded =
+                    try {
+                        NameLocateIndex.tryLoad(
+                            directory = shardDir,
+                            expectedFingerprint = memberFingerprint,
+                            expectedTokenMode = tokenMode,
+                        )
+                    } catch (_: Exception) {
+                        null
+                    }
+                if (loaded != null) reusedMemberCount++
+                val shard =
+                    loaded ?: NameLocateIndex.build(
+                        members = listOf(member),
+                        tokenMode = tokenMode,
+                        fingerprint = memberFingerprint,
+                        keepSetMode = "member",
+                    ).also { it.writeTo(shardDir) }
+                shards.add(shard)
+                closeables.add(shard)
+            }
+            val merged = NameLocateIndex.mergeMemberIndexes(
+                shards = shards,
+                tokenMode = tokenMode,
+                fingerprint = fingerprint,
+                keepSetMode = keepSetMode,
+            )
+            sweepStaleMemberShards(shardRoot, currentShardNames)
+            return MemberShardBuild(
+                index = merged,
+                reusedMemberCount = reusedMemberCount,
+            )
+        } finally {
+            closeables.forEach { shard -> runCatching { shard.close() } }
+        }
+    }
 
     fun search(request: SearchRequest): SearchResult {
         require(request.query.isNotBlank()) { "query must not be blank" }
@@ -442,5 +568,6 @@ class DependencyIndexStore : AutoCloseable {
          * cannot produce unbounded responses. `Int.MAX_VALUE` opts out.
          */
         const val DEFAULT_SEARCH_HIT_LIMIT: Int = 500
+        private const val STALE_MEMBER_SHARD_AGE_MS: Long = 7 * 24 * 60 * 60 * 1000L
     }
 }
