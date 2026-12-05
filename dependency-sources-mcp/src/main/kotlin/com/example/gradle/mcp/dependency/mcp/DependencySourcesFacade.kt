@@ -8,6 +8,7 @@ import com.example.gradle.mcp.dependency.IndexSourceRoots
 import com.example.gradle.mcp.dependency.SourceRootResolution
 import com.example.gradle.mcp.dependency.IndexRequest
 import com.example.gradle.mcp.dependency.MavenCentralSourcesJarFetcher
+import com.example.gradle.mcp.dependency.NameMatchMode
 import com.example.gradle.mcp.dependency.ReadSourceRequest
 import com.example.gradle.mcp.dependency.SearchMultiRequest
 import com.example.gradle.mcp.dependency.SearchRequest
@@ -166,6 +167,10 @@ class DependencySourcesFacade(
         val query = args.requiredString("query")
         val tokenMode = args.optionalString("tokenMode")?.let(TokenMode::parse)
         val limit = args.optionalNonNegativeInt("limit")
+        val matchMode = NameMatchMode.parse(args.optionalString("matchMode"))
+        val caseSensitive = args.optionalBoolean("caseSensitive", default = true)
+        val maxExpandedNames = args.optionalNonNegativeInt("maxExpandedNames")
+            ?: com.example.gradle.mcp.dependency.DEFAULT_MAX_EXPANDED_NAMES
 
         val result = store.search(
             SearchRequest(
@@ -173,10 +178,18 @@ class DependencySourcesFacade(
                 query = query,
                 tokenMode = tokenMode,
                 limit = limit,
+                matchMode = matchMode,
+                caseSensitive = caseSensitive,
+                maxExpandedNames = maxExpandedNames,
                 sourceBoundaryRoots = sourceBoundaryRoots(projectDirectory, access),
             ),
         )
-        return searchResponse(query = query, result = result, includeMatchedQueries = false)
+        return searchResponse(
+            query = query,
+            result = result,
+            matchMode = matchMode,
+            includeMatchedQueries = matchMode != NameMatchMode.EXACT || !caseSensitive,
+        )
     }
 
     fun searchMulti(args: Map<String, Any>, access: DependencySourcesGradleAccess): Map<String, Any?> {
@@ -279,11 +292,13 @@ class DependencySourcesFacade(
     private fun searchResponse(
         query: String,
         result: com.example.gradle.mcp.dependency.SearchResult,
+        matchMode: NameMatchMode,
         includeMatchedQueries: Boolean,
     ): Map<String, Any?> {
         val stats = result.stats
-        return linkedMapOf(
+        val response = linkedMapOf(
             "query" to query,
+            "matchMode" to matchMode.wireName(),
             "tokenMode" to stats.tokenMode.wireName(),
             "formatVersion" to stats.formatVersion,
             "indexDir" to stats.indexDir.absolutePath,
@@ -293,6 +308,11 @@ class DependencySourcesFacade(
             "nameCount" to stats.nameCount,
             "hits" to result.hits.map { hit -> hitToMap(hit, includeMatchedQueries) },
         )
+        if (result.expandedNameCount != null) {
+            response["expandedNameCount"] = result.expandedNameCount
+            response["expandedNamesTruncated"] = result.expandedNamesTruncated
+        }
+        return response
     }
 
     private fun searchMultiResponse(

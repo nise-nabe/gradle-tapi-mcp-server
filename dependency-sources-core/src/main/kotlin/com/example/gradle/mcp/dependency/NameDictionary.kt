@@ -61,6 +61,10 @@ class NameDictionary {
 
     fun names(): List<String> = idToName.toList()
 
+    internal fun forEachName(action: (String) -> Unit) {
+        idToName.forEach(action)
+    }
+
     private fun ensureCapacityForInsert() {
         if ((idToName.size + 1).toLong() * LOAD_DENOMINATOR < table.size.toLong() * LOAD_NUMERATOR) return
         val oldTable = table

@@ -64,6 +64,12 @@ data class IndexStats(
 
 private data class DocMeta(val gav: String, val path: String)
 
+data class NameExpansion(
+    val names: List<String>,
+    val totalMatches: Int,
+    val truncated: Boolean,
+)
+
 /** Tracks consumed bytes so persisted counts and length fields can be bounded by remaining file size. */
 private class CountingInputStream(delegate: InputStream) : FilterInputStream(delegate) {
     var position: Long = 0
@@ -138,6 +144,45 @@ class NameLocateIndex private constructor(
             limit == null || hits.size < limit
         }
         return hits
+    }
+
+    /**
+     * Expands [query] against dictionary names. Exact case-sensitive lookups do not scan.
+     * [maxExpandedNames] caps expansion but [NameExpansion.totalMatches] still counts every match.
+     */
+    fun expandNames(
+        query: String,
+        matchMode: NameMatchMode,
+        caseSensitive: Boolean,
+        maxExpandedNames: Int,
+    ): NameExpansion {
+        require(query.isNotBlank()) { "query must not be blank" }
+        require(maxExpandedNames >= 0) { "maxExpandedNames must be non-negative" }
+        if (matchMode == NameMatchMode.EXACT && caseSensitive) {
+            val exists = dictionary.lookup(query) != null
+            return NameExpansion(
+                names = if (exists) listOf(query) else emptyList(),
+                totalMatches = if (exists) 1 else 0,
+                truncated = false,
+            )
+        }
+        val matches = ArrayList<String>()
+        var total = 0
+        dictionary.forEachName { name ->
+            val matched =
+                when (matchMode) {
+                    NameMatchMode.EXACT -> name.equals(query, ignoreCase = !caseSensitive)
+                    NameMatchMode.PREFIX -> name.startsWith(query, ignoreCase = !caseSensitive)
+                    NameMatchMode.CONTAINS -> name.contains(query, ignoreCase = !caseSensitive)
+                }
+            if (matched) {
+                total++
+                if (matches.size < maxExpandedNames) {
+                    matches.add(name)
+                }
+            }
+        }
+        return NameExpansion(matches, total, total > maxExpandedNames)
     }
 
     /**

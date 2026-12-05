@@ -448,4 +448,144 @@ class DependencyIndexStoreSearchTest {
         }
         error.message shouldContain "non-negative"
     }
+
+    @Test
+    fun `prefix search expands dictionary names and tags matched names`() {
+        val sources = File(tempDir, "src-prefix").apply { mkdirs() }
+        File(sources, "A.kt").writeText(
+            "class FooService\nclass FooRepository\nclass BarFoo\n",
+        )
+        val project = File(tempDir, "proj-prefix").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(path = sources)),
+            ),
+            connection = null,
+        )
+
+        val result = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "Foo",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.PREFIX,
+            ),
+        )
+
+        result.expandedNameCount shouldBe 2
+        result.expandedNamesTruncated shouldBe false
+        result.hitsTruncated shouldBe false
+        result.hitCount shouldBe 2
+        result.hits.map { it.matchedQueries.single() }.toSet() shouldBe
+            setOf("FooService", "FooRepository")
+    }
+
+    @Test
+    fun `contains search honors case sensitivity`() {
+        val sources = File(tempDir, "src-contains-case").apply { mkdirs() }
+        File(sources, "A.kt").writeText(
+            "class FooService\nclass fooRepository\nclass BarFoo\n",
+        )
+        val project = File(tempDir, "proj-contains-case").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(path = sources)),
+            ),
+            connection = null,
+        )
+
+        val sensitive = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "Foo",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.CONTAINS,
+                caseSensitive = true,
+            ),
+        )
+        sensitive.expandedNameCount shouldBe 2
+        sensitive.hits.map { it.matchedQueries.single() }.toSet() shouldBe
+            setOf("FooService", "BarFoo")
+
+        val insensitive = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "foo",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.CONTAINS,
+                caseSensitive = false,
+            ),
+        )
+        insensitive.expandedNameCount shouldBe 3
+        insensitive.hitCount shouldBe 3
+    }
+
+    @Test
+    fun `expanded name cap marks pattern search truncated`() {
+        val sources = File(tempDir, "src-expanded-cap").apply { mkdirs() }
+        File(sources, "A.kt").writeText("class FooA\nclass FooB\n")
+        val project = File(tempDir, "proj-expanded-cap").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(path = sources)),
+            ),
+            connection = null,
+        )
+
+        val result = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "Foo",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.PREFIX,
+                maxExpandedNames = 1,
+            ),
+        )
+
+        result.expandedNameCount shouldBe 2
+        result.expandedNamesTruncated shouldBe true
+        result.hitsTruncated shouldBe true
+        result.hitCount shouldBe 1
+    }
+
+    @Test
+    fun `exact search can be case insensitive`() {
+        val sources = File(tempDir, "src-exact-insensitive").apply { mkdirs() }
+        File(sources, "A.kt").writeText("class FooService\n")
+        val project = File(tempDir, "proj-exact-insensitive").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(path = sources)),
+            ),
+            connection = null,
+        )
+
+        val result = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "fooservice",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.EXACT,
+                caseSensitive = false,
+            ),
+        )
+
+        result.expandedNameCount shouldBe 1
+        result.hitCount shouldBe 1
+        result.hits.single().matchedQueries shouldContainExactly listOf("FooService")
+    }
+
+
 }
