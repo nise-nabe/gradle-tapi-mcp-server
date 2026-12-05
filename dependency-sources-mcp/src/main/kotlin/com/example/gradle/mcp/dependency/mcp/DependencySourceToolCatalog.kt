@@ -29,7 +29,7 @@ object DependencySourceToolCatalog {
         "Poll dependency-sources index job by indexId."
 
     const val SEARCH_DESCRIPTION: String =
-        "Exact simple-name locate in dependency sources. Requires prior index for tokenMode."
+        "Simple-name locate in dependency sources (exact, prefix, or contains). Requires prior index for tokenMode."
 
     const val SEARCH_MULTI_DESCRIPTION: String =
         "Multi-name OR locate; dedup hits and tag matchedQueries. Requires prior index."
@@ -96,7 +96,12 @@ object DependencySourceToolCatalog {
         objectSchema(
             properties = mapOf(
                 "projectDirectory" to stringProperty("Project root; omit for default/GRADLE_PROJECT_DIR."),
-                "query" to stringProperty("Exact simple-name to locate"),
+                "query" to stringProperty("Simple name or substring to locate"),
+                "matchMode" to stringProperty("exact (default), prefix, or contains."),
+                "caseSensitive" to booleanProperty("Case-sensitive matching (default true)."),
+                "maxExpandedNames" to nullableIntegerProperty(
+                    "Cap for prefix/contains dictionary expansion; default 100, 0=empty, max int=unlimited.",
+                ),
                 "tokenMode" to stringProperty("Must match an index (all|idents). Prefer all."),
                 "limit" to nullableIntegerProperty("Max hits; default 500, 0=empty, max int=unlimited."),
             ),

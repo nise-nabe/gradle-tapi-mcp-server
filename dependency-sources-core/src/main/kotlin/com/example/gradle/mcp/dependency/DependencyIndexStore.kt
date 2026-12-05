@@ -21,11 +21,16 @@ data class IndexRequest(
     val sourcesJarFetcher: SourcesJarFetcher? = null,
 )
 
+const val DEFAULT_MAX_EXPANDED_NAMES: Int = 100
+
 data class SearchRequest(
     val projectDirectory: File,
     val query: String,
     val tokenMode: TokenMode? = null,
     val limit: Int? = null,
+    val matchMode: NameMatchMode = NameMatchMode.EXACT,
+    val caseSensitive: Boolean = true,
+    val maxExpandedNames: Int = DEFAULT_MAX_EXPANDED_NAMES,
     /** Canonical roots that `source-roots.tsv` entries must stay within; empty disables filtering. */
     val sourceBoundaryRoots: List<File> = emptyList(),
 )
@@ -50,6 +55,8 @@ data class SearchResult(
     val stats: IndexStats,
     val hitCount: Int,
     val hitsTruncated: Boolean,
+    val expandedNameCount: Int? = null,
+    val expandedNamesTruncated: Boolean = false,
 )
 
 data class SearchMultiResult(
@@ -199,6 +206,7 @@ class DependencyIndexStore : AutoCloseable {
     fun search(request: SearchRequest): SearchResult {
         require(request.query.isNotBlank()) { "query must not be blank" }
         require(request.limit == null || request.limit >= 0) { "limit must be non-negative" }
+        require(request.maxExpandedNames >= 0) { "maxExpandedNames must be non-negative" }
         // Only the index reads need the lock; enriching hits touches the
         // filesystem (source-roots.tsv + source jars), not mapped buffers.
         val stage = cacheLock.readLock().withLock {
@@ -208,31 +216,62 @@ class DependencyIndexStore : AutoCloseable {
                         "Call gradle_index_dependency_sources first.",
                 )
             val indexDir = resolveIndexDir(request.projectDirectory, index.tokenMode)
+            val exactFastPath = request.matchMode == NameMatchMode.EXACT && request.caseSensitive
+            val expansion =
+                if (exactFastPath) {
+                    null
+                } else {
+                    index.expandNames(
+                        query = request.query,
+                        matchMode = request.matchMode,
+                        caseSensitive = request.caseSensitive,
+                        maxExpandedNames = request.maxExpandedNames,
+                    )
+                }
+            val names = expansion?.names.orEmpty()
             when (val limit = request.limit ?: DEFAULT_SEARCH_HIT_LIMIT) {
                 0 -> {
-                    index.locate(request.query, limit = 0)
+                    val truncated =
+                        if (exactFastPath) {
+                            index.locate(request.query, limit = 0)
+                            index.postingCount(request.query) > 0
+                        } else {
+                            expansion?.totalMatches?.let { it > 0 } == true
+                        }
                     SearchStage(
                         indexDir = indexDir,
                         hits = emptyList(),
                         stats = index.stats(indexDir, cacheHit = true),
-                        truncated = index.postingCount(request.query) > 0,
+                        truncated = truncated,
+                        expandedNameCount = expansion?.totalMatches,
+                        expandedNamesTruncated = expansion?.truncated == true,
                     )
                 }
                 else -> {
                     // Probe limit+1 so hitsTruncated is false when there are exactly `limit` matches.
                     // Only Int.MAX_VALUE skips +1 (signed overflow).
                     val probed =
-                        if (limit == Int.MAX_VALUE) {
-                            index.locate(request.query, limit = Int.MAX_VALUE)
+                        if (exactFastPath) {
+                            if (limit == Int.MAX_VALUE) {
+                                index.locate(request.query, limit = Int.MAX_VALUE)
+                            } else {
+                                index.locate(request.query, limit = limit + 1)
+                            }
                         } else {
-                            index.locate(request.query, limit = limit + 1)
+                            if (limit == Int.MAX_VALUE) {
+                                index.searchMulti(names, limit = Int.MAX_VALUE)
+                            } else {
+                                index.searchMulti(names, limit = limit + 1)
+                            }
                         }
-                    val truncated = limit < Int.MAX_VALUE && probed.size > limit
+                    val hitLimitTruncated = limit < Int.MAX_VALUE && probed.size > limit
                     SearchStage(
                         indexDir = indexDir,
-                        hits = if (truncated) probed.take(limit) else probed,
+                        hits = if (hitLimitTruncated) probed.take(limit) else probed,
                         stats = index.stats(indexDir, cacheHit = true),
-                        truncated = truncated,
+                        truncated = hitLimitTruncated || expansion?.truncated == true,
+                        expandedNameCount = expansion?.totalMatches,
+                        expandedNamesTruncated = expansion?.truncated == true,
                     )
                 }
             }
@@ -243,6 +282,8 @@ class DependencyIndexStore : AutoCloseable {
             stats = stage.stats,
             hitCount = hits.size,
             hitsTruncated = stage.truncated,
+            expandedNameCount = stage.expandedNameCount,
+            expandedNamesTruncated = stage.expandedNamesTruncated,
         )
     }
 
@@ -370,6 +411,8 @@ class DependencyIndexStore : AutoCloseable {
         val hits: List<LocateHit>,
         val stats: IndexStats,
         val truncated: Boolean,
+        val expandedNameCount: Int? = null,
+        val expandedNamesTruncated: Boolean = false,
     )
 
     private fun enrichHits(

@@ -149,6 +149,40 @@ class DependencySourcesFacadeTest {
     }
 
     @Test
+    fun `prefix search expands names and returns expansion metadata`() {
+        val sources = File(tempDir, "src-prefix-facade").apply { mkdirs() }
+        File(sources, "A.kt").writeText("class FooService\nclass FooRepository\nclass BarFoo\n")
+        val project = File(tempDir, "proj-prefix-facade").apply { mkdirs() }
+        val access = StubAccess(project)
+        val facade = DependencySourcesFacade()
+        facade.index(
+            mapOf(
+                "sourcePaths" to listOf(mapOf("path" to sources.absolutePath)),
+                "tokenMode" to "idents",
+            ),
+            access,
+        )
+
+        val search = facade.search(
+            mapOf(
+                "query" to "Foo",
+                "tokenMode" to "idents",
+                "matchMode" to "prefix",
+            ),
+            access,
+        )
+
+        search["matchMode"] shouldBe "prefix"
+        search["expandedNameCount"] shouldBe 2
+        search["expandedNamesTruncated"] shouldBe false
+        search["hitCount"] shouldBe 2
+        @Suppress("UNCHECKED_CAST")
+        val hits = search["hits"] as List<Map<String, Any?>>
+        hits.map { (it["matchedQueries"] as List<*>).single() }.toSet() shouldBe
+            setOf("FooService", "FooRepository")
+    }
+
+    @Test
     fun `searchMulti returns matchedQueries tags`() {
         val sources = File(tempDir, "src-multi-facade").apply { mkdirs() }
         File(sources, "A.kt").writeText("class A { HttpClient a; Foo b; }\n")
