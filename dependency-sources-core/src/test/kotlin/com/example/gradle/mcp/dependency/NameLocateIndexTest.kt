@@ -14,6 +14,7 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.random.Random
 
 class GapEliasDeltaCodecTest {
     @Test
@@ -89,6 +90,44 @@ class GapEliasDeltaCodecTest {
                 OccPos(docId = 2, line = 10, column = 0),
                 OccPos(docId = 5, line = 7, column = 12),
             )
+        val encoded = GapEliasDeltaCodec.encodeOccurrences(occs)
+        GapEliasDeltaCodec.decodeOccurrences(encoded, occs.size) shouldContainExactly occs
+    }
+
+    @Test
+    fun `round-trips same-line column gaps and duplicate columns`() {
+        val occs =
+            listOf(
+                OccPos(docId = 0, line = 1, column = 0),
+                OccPos(docId = 0, line = 1, column = 0),
+                OccPos(docId = 0, line = 1, column = 7),
+                OccPos(docId = 0, line = 2, column = 0),
+                OccPos(docId = 1, line = 0, column = 3),
+            )
+        val encoded = GapEliasDeltaCodec.encodeOccurrences(occs)
+        GapEliasDeltaCodec.decodeOccurrences(encoded, occs.size) shouldContainExactly occs
+    }
+
+    @Test
+    fun `round-trips deterministic dense occurrence postings`() {
+        val random = Random(42)
+        val occs = ArrayList<OccPos>()
+        var docId = 0
+        var line = 0
+        var column = 0
+        repeat(2_000) { index ->
+            if (index > 0 && random.nextInt(20) == 0) {
+                docId += random.nextInt(1, 4)
+                line = 0
+                column = 0
+            } else if (index > 0 && random.nextInt(3) == 0) {
+                line += random.nextInt(1, 8)
+                column = random.nextInt(0, 4)
+            } else if (index > 0) {
+                column += random.nextInt(0, 12)
+            }
+            occs.add(OccPos(docId = docId, line = line, column = column))
+        }
         val encoded = GapEliasDeltaCodec.encodeOccurrences(occs)
         GapEliasDeltaCodec.decodeOccurrences(encoded, occs.size) shouldContainExactly occs
     }
