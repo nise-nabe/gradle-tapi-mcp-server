@@ -17,6 +17,20 @@ object IdentifierLexer {
 
     /** Emits each occurrence to [sink] without materializing the list. */
     fun tokenize(source: String, mode: TokenMode, sink: (name: String, line: Int, column: Int) -> Unit) {
+        tokenizeSpans(source, mode) { start, end, line, column ->
+            sink(source.substring(start, end), line, column)
+        }
+    }
+
+    /**
+     * Emits source spans without allocating a String per occurrence. `start`/`end` delimit
+     * the identifier in [source].
+     */
+    internal fun tokenizeSpans(
+        source: String,
+        mode: TokenMode,
+        sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
+    ) {
         when (mode) {
             TokenMode.ALL -> tokenizeAll(source, sink)
             TokenMode.IDENTS -> tokenizeIdents(source, sink)
@@ -25,7 +39,7 @@ object IdentifierLexer {
 
     private fun tokenizeAll(
         source: String,
-        sink: (name: String, line: Int, column: Int) -> Unit,
+        sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
     ) {
         var line = 1
         var lineStart = 0
@@ -50,7 +64,7 @@ object IdentifierLexer {
                 while (i < source.length && isIdentContinue(source[i])) {
                     i += 1
                 }
-                sink(source.substring(start, i), line, start - lineStart + 1)
+                sink(start, i, line, start - lineStart + 1)
                 continue
             }
             i += 1
@@ -59,7 +73,7 @@ object IdentifierLexer {
 
     private fun tokenizeIdents(
         source: String,
-        sink: (name: String, line: Int, column: Int) -> Unit,
+        sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
     ) {
         var line = 1
         var lineStart = 0
@@ -129,7 +143,7 @@ object IdentifierLexer {
                     val start = i
                     while (i < source.length && source[i] != '`' && !isLineTerminator(source[i])) i += 1
                     if (i > start) {
-                        sink(source.substring(start, i), line, start - lineStart + 1)
+                        sink(start, i, line, start - lineStart + 1)
                     }
                     if (i < source.length && source[i] == '`') i += 1
                 }
@@ -153,7 +167,7 @@ object IdentifierLexer {
                     val start = i
                     i += 1
                     while (i < source.length && isIdentContinue(source[i])) i += 1
-                    sink(source.substring(start, i), line, start - lineStart + 1)
+                    sink(start, i, line, start - lineStart + 1)
                 }
                 else -> i += 1
             }

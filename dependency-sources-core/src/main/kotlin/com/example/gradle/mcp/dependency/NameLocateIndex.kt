@@ -315,8 +315,8 @@ class NameLocateIndex private constructor(
                 SourcesJarCorpus.forEachDocument(member) { doc ->
                     val docId = documents.size
                     documents.add(DocMeta(doc.gav, doc.path))
-                    IdentifierLexer.tokenize(doc.text, tokenMode) { name, line, column ->
-                        val nameId = dictionary.intern(name)
+                    IdentifierLexer.tokenizeSpans(doc.text, tokenMode) { start, end, line, column ->
+                        val nameId = dictionary.internSpan(doc.text, start, end)
                         ensurePostingEncoder(nameId).add(docId, line, column)
                     }
                 }

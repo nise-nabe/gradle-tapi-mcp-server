@@ -369,7 +369,76 @@ class IdentifierLexerTest {
             occurrences.first { it.name == "c" }.line shouldBe 3
         }
     }
+
+    @Test
+    fun `span tokens match string token positions`() {
+        val triple = "\"\"\""
+        val source =
+            "// comment Token\n" +
+                "class Bar {\n" +
+                "  val msg = ${triple}hidden text${triple}\n" +
+                "  fun `strange name`() {}\n" +
+                "}\n"
+        for (mode in TokenMode.entries) {
+            val strings = IdentifierLexer.tokenize(source, mode)
+            val spans = mutableListOf<IdentifierOccurrence>()
+            IdentifierLexer.tokenizeSpans(source, mode) { start, end, line, column ->
+                spans.add(IdentifierOccurrence(source.substring(start, end), line, column))
+            }
+            spans shouldContainExactly strings
+        }
+    }
 }
+
+class NameDictionaryTest {
+    @Test
+    fun `span interning reuses existing names and whole strings`() {
+        val dictionary = NameDictionary()
+        val source = "xxAlpha yyBeta Alpha gamma"
+        val alpha = source.indexOf("Alpha")
+        val beta = source.indexOf("Beta")
+        val gamma = source.indexOf("gamma")
+
+        val alphaId = dictionary.internSpan(source, alpha, alpha + "Alpha".length)
+        val betaId = dictionary.internSpan(source, beta, beta + "Beta".length)
+        val repeatedAlphaId = dictionary.internSpan(source, source.lastIndexOf("Alpha"), source.lastIndexOf("Alpha") + 5)
+        val gammaId = dictionary.internSpan(source, gamma, gamma + 5)
+
+        repeatedAlphaId shouldBe alphaId
+        dictionary.intern("Alpha") shouldBe alphaId
+        dictionary.lookup("Beta") shouldBe betaId
+        dictionary.lookup("gamma") shouldBe gammaId
+        dictionary.names() shouldContainExactly listOf("Alpha", "Beta", "gamma")
+    }
+
+    @Test
+    fun `hash collisions keep distinct names`() {
+        val dictionary = NameDictionary()
+
+        val aa = dictionary.intern("Aa")
+        val bb = dictionary.intern("BB")
+
+        (aa != bb) shouldBe true
+        dictionary.lookup("Aa") shouldBe aa
+        dictionary.lookup("BB") shouldBe bb
+        dictionary.names() shouldContainExactly listOf("Aa", "BB")
+    }
+
+    @Test
+    fun `resize preserves insertion order and lookups`() {
+        val dictionary = NameDictionary()
+        val expected = (0 until 2_000).map { "name$it" }
+
+        expected.forEach(dictionary::intern)
+
+        dictionary.size() shouldBe expected.size
+        dictionary.names() shouldContainExactly expected
+        expected.forEachIndexed { index, name ->
+            dictionary.lookup(name) shouldBe index
+        }
+    }
+}
+
 
 class NameLocateIndexTest {
     @TempDir
@@ -977,6 +1046,20 @@ class NameLocateIndexTest {
         inflightTmp.exists() shouldBe true
         indexDir.exists() shouldBe true
         NameLocateIndex.tryLoad(indexDir, fingerprint, TokenMode.ALL).trackForClose().shouldNotBeNull()
+    }
+
+    @Test
+    fun `writePacked emits the same bytes as packInMemory`() {
+        val entries = listOf(
+            byteArrayOf(1, 2, 3) to 7,
+            byteArrayOf() to 0,
+            byteArrayOf(-1, 0, 42, 9) to 3,
+        )
+
+        PostingsTable.writePacked(tempDir, entries)
+
+        File(tempDir, NameLocateIndex.POSTINGS_NAME).readBytes().toList() shouldContainExactly
+            PostingsTable.packInMemory(entries).toList()
     }
 }
 
