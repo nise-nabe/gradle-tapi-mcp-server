@@ -50,6 +50,11 @@ internal data class LocateKey(
     val column: Int,
 )
 
+private data class LocatedOccurrence(
+    val documentId: Int,
+    val hit: LocateHit,
+)
+
 data class IndexStats(
     val formatVersion: Int,
     val tokenMode: TokenMode,
@@ -127,7 +132,10 @@ class NameLocateIndex private constructor(
      * Exact simple-name locate. [limit] null = unlimited; 0 = decode first entry then discard.
      * Unknown names return empty without decode. Hits follow posting order (docId, line, column).
      */
-    fun locate(query: String, limit: Int? = null): List<LocateHit> {
+    fun locate(query: String, limit: Int? = null): List<LocateHit> =
+        locateOccurrences(query, limit).map { it.hit }
+
+    private fun locateOccurrences(query: String, limit: Int? = null): List<LocatedOccurrence> {
         requireNonNegativeLimit(limit)
         val nameId = dictionary.lookup(query) ?: return emptyList()
         val posting = postings.postingAt(nameId) ?: return emptyList()
@@ -137,10 +145,10 @@ class NameLocateIndex private constructor(
                 0 -> 0
                 else -> minOf(limit, posting.count)
             }
-        val hits = ArrayList<LocateHit>(expectedHits)
+        val hits = ArrayList<LocatedOccurrence>(expectedHits)
         posting.forEachOccurrence(documents.size, limit) { docId, line, column ->
             val doc = documents[docId]
-            hits.add(LocateHit(doc.gav, doc.path, line, column))
+            hits.add(LocatedOccurrence(docId, LocateHit(doc.gav, doc.path, line, column)))
             limit == null || hits.size < limit
         }
         return hits
@@ -203,10 +211,11 @@ class NameLocateIndex private constructor(
             }
             return emptyList()
         }
-        val merged = LinkedHashMap<LocateKey, LocateHit>()
+        val merged = LinkedHashMap<Pair<Int, LocateKey>, LocateHit>()
         for (query in uniqueQueries) {
-            for (hit in locate(query, perQueryLimit)) {
-                val key = hit.locateKey()
+            for (occurrence in locateOccurrences(query, perQueryLimit)) {
+                val hit = occurrence.hit
+                val key = occurrence.documentId to hit.locateKey()
                 val existing = merged[key]
                 if (existing == null) {
                     merged[key] = hit.copy(matchedQueries = listOf(query))

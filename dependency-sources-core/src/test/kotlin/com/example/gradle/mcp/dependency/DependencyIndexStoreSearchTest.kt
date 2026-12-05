@@ -588,4 +588,40 @@ class DependencyIndexStoreSearchTest {
     }
 
 
+
+    @Test
+    fun `expanded search keeps same-position hits from distinct documents separate`() {
+        val firstRoot = File(tempDir, "src-shared-first").apply { mkdirs() }
+        val secondRoot = File(tempDir, "src-shared-second").apply { mkdirs() }
+        File(firstRoot, "A.kt").writeText("class FooAlpha\n")
+        File(secondRoot, "A.kt").writeText("class FooBeta\n")
+        val project = File(tempDir, "proj-shared-labels").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(
+                    SourcePathRef(path = firstRoot, group = "local", name = "shared", version = "0"),
+                    SourcePathRef(path = secondRoot, group = "local", name = "shared", version = "0"),
+                ),
+            ),
+            connection = null,
+        )
+
+        val result = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = "Foo",
+                tokenMode = TokenMode.IDENTS,
+                matchMode = NameMatchMode.PREFIX,
+            ),
+        )
+
+        result.hitCount shouldBe 2
+        result.hits.map { it.matchedQueries.single() }.toSet() shouldBe
+            setOf("FooAlpha", "FooBeta")
+    }
+
+
 }
