@@ -316,7 +316,7 @@ Returns `status` (`queued` / `running` / `succeeded` / `failed`), `phase`, `elap
 
 ### gradle_search_dependency_sources / gradle_search_dependency_sources_multi
 
-Exact simple-name locate against a prior index (`tokenMode` must match; no silent reindex). Not FQN / prefix / wildcard. Optional `limit` / `perQueryLimit` (`per_query_limit` alias): omit = unlimited; `0` = empty.
+Simple-name locate against a prior index (`tokenMode` must match; no silent reindex). Single search supports `matchMode`: `exact` (default), `prefix`, or `contains`; `caseSensitive` defaults true. Prefix/contains expand dictionary names up to `maxExpandedNames` (default 100), return `expandedNameCount` / `expandedNamesTruncated`, tag per-hit `matchedQueries`, and set `hitsTruncated` when expansion is incomplete. Not FQN or wildcard. Multi search remains exact per query. Optional `limit` (default cap 500) / `perQueryLimit` (`per_query_limit` alias; omit = unlimited): `0` = empty; `Int.MAX_VALUE` = unlimited.
 
 ### gradle_read_dependency_source
 

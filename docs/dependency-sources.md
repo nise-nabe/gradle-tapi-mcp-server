@@ -48,10 +48,11 @@ When `artifacts[]` jars are missing locally, pass **`downloadSources: true`** to
 
 ## Search semantics
 
-- Query is an **exact simple name** match only (for example `SpringBootApplication`).
-- Not FQN (`org.springframework.boot.autoconfigure.SpringBootApplication`), not prefix, and not wildcard.
+- Single search defaults to an **exact simple name** match (for example `SpringBootApplication`). Set `matchMode` to `prefix` or `contains` for simple-name prefix/substring matching; `caseSensitive` defaults to `true` and `false` also makes exact matching case-insensitive.
+- Not FQN (`org.springframework.boot.autoconfigure.SpringBootApplication`) and not wildcard/glob syntax.
+- `prefix` / `contains` (and case-insensitive exact) first expand matching dictionary names. `maxExpandedNames` caps that expansion (default 100; `0` = empty; `2147483647` = unlimited). Responses include `expandedNameCount`, `expandedNamesTruncated`, and per-hit `matchedQueries` for expanded searches. When expansion is truncated, `hitsTruncated` is true even if the hit limit was not reached.
 - `limit` / `perQueryLimit` are query-time only (no `formatVersion` bump): `0` = empty. Omit or null applies a server-side default cap of 500 to `limit` (`hitsTruncated` reports overflow); `perQueryLimit` stays unlimited when omitted. `2147483647` (`Int.MAX_VALUE`) = unlimited. `per_query_limit` is an alias for `perQueryLimit`.
-- Single search returns hits in posting order; multi search merges, dedups, sorts by `(gav, path, line, column)`, then applies the overall `limit`.
+- Exact case-sensitive single search returns hits in posting order. Expanded single search and multi search merge, dedup, sort by `(gav, path, line, column)`, then apply the overall `limit`.
 
 ## Minimal JSON example
 
