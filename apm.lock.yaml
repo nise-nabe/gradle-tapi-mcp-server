@@ -10,7 +10,7 @@ dependencies:
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:645b258904a88dd789a5261b415ca8ba67e56345fcbe273a1dbeda4151895149
+  content_hash: sha256:f9f70c2efc080305197ca0c96193994e2b02cc15c316752bb0459c5823c32a10
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
@@ -187,9 +187,9 @@ dependencies:
 - repo_url: nise-nabe/agent-workflows
   name: agent-workflows
   host: github.com
-  resolved_commit: ff4b3609053b8d4f09fbd9ede0f670de30900983
+  resolved_commit: d370dbb68595cffca8260c0927a4c3796009d1a7
   resolved_ref: main
-  version: 0.1.3
+  version: 0.1.4
   virtual_path: plugins/agent-workflows
   is_virtual: true
   package_type: marketplace_plugin
@@ -220,13 +220,22 @@ dependencies:
     .agents/skills/pr-review-response/SKILL.md: sha256:8714cb14f4471e559cb244f2341c2974b1d0706acedd4d5e399c143a49763eb5
     .agents/skills/workflow-router/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
     .agents/skills/workflow-router/SKILL.md: sha256:283d8247c611f7500155924ed844b8312a4c6124746728482571beb4f2321648
-  content_hash: sha256:4ec503ef492e89a9f05f6093a3c289dc8824454c777c59ddf5ddef62ab85c1d6
+  content_hash: sha256:805168337e6d1714728c9abfc59b5bebea50b182070cc55539f0c8d65d777754
+  skill_subset:
+  - cloud-github
+  - github-release
+  - issue-to-pr
+  - pr-review-response
+  - workflow-router
   declared_license: MIT
   carried_licenses:
   - path: .apm/skills/cloud-github/LICENSE
     source: LICENSE
     hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
   - path: .apm/skills/github-release/LICENSE
+    source: LICENSE
+    hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
+  - path: .apm/skills/intellij-ui-guidelines/LICENSE
     source: LICENSE
     hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
   - path: .apm/skills/issue-to-pr/LICENSE
@@ -245,6 +254,9 @@ dependencies:
     source: LICENSE
     hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
   - path: skills/github-release/LICENSE
+    source: LICENSE
+    hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
+  - path: skills/intellij-ui-guidelines/LICENSE
     source: LICENSE
     hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
   - path: skills/issue-to-pr/LICENSE

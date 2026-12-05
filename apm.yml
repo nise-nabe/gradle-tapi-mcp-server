@@ -11,6 +11,12 @@ dependencies:
     - git: nise-nabe/agent-workflows
       path: plugins/agent-workflows
       ref: main
+      skills:
+        - cloud-github
+        - github-release
+        - issue-to-pr
+        - pr-review-response
+        - workflow-router
     - git: gradle/gradle-skills
       path: skills/gradle-best-practices
       ref: main
