@@ -1,3 +1,3 @@
 # APM reads this manifest during dependency-graph audits; keep identity values in sync with plugin.json.
 name: gradle-tapi-mcp
-version: 0.16.1
+version: 0.17.0
