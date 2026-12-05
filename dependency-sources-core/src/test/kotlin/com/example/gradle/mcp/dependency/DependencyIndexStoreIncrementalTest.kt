@@ -153,4 +153,49 @@ class DependencyIndexStoreIncrementalTest {
     }
 
 
+
+    @Test
+    fun `same size and timestamp source replacement still invalidates the member shard`() {
+        val first = File(tempDir, "content-first").apply { mkdirs() }
+        val second = File(tempDir, "content-second").apply { mkdirs() }
+        val firstFile = File(first, "A.kt")
+        firstFile.writeText("class Alpha\n")
+        val fixedTime = 1_700_000_000_000L
+        firstFile.setLastModified(fixedTime)
+        val secondFile = File(second, "B.kt")
+        secondFile.writeText("class Beta\n")
+        val project = File(tempDir, "content-project").apply { mkdirs() }
+        val store = DependencyIndexStore()
+
+        fun index() = store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(SourcePathRef(first), SourcePathRef(second)),
+            ),
+            connection = null,
+        )
+
+        fun hits(query: String) = store.search(
+            SearchRequest(
+                projectDirectory = project,
+                query = query,
+                tokenMode = TokenMode.IDENTS,
+                limit = Int.MAX_VALUE,
+            ),
+        ).hits
+
+        index()
+        firstFile.writeText("class Omega\n")
+        firstFile.setLastModified(fixedTime)
+        secondFile.writeText("class BetaLongerName\n")
+
+        val rebuilt = index()
+        rebuilt.reusedMemberCount shouldBe 0
+        hits("Alpha").size shouldBe 0
+        hits("Omega").size shouldBe 1
+        hits("BetaLongerName").size shouldBe 1
+    }
+
+
 }

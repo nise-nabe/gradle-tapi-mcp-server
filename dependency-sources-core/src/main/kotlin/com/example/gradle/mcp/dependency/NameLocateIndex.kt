@@ -584,7 +584,20 @@ class NameLocateIndex private constructor(
 }
 
 object KeepSetFingerprint {
-    fun compute(tokenMode: TokenMode, keepSetMode: String, members: List<KeepSetMember>): String {
+    internal data class DetailedFingerprint(
+        val keepSetFingerprint: String,
+        val memberFingerprints: Map<KeepSetMember, String>,
+    )
+
+    fun compute(tokenMode: TokenMode, keepSetMode: String, members: List<KeepSetMember>): String =
+        computeDetailed(tokenMode, keepSetMode, members).keepSetFingerprint
+
+    internal fun computeDetailed(
+        tokenMode: TokenMode,
+        keepSetMode: String,
+        members: List<KeepSetMember>,
+    ): DetailedFingerprint {
+        val memberFingerprints = members.associateWith { member -> computeMember(tokenMode, member) }
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(IndexFormat.VERSION.toString().toByteArray(Charsets.UTF_8))
         digest.update(0)
@@ -596,10 +609,13 @@ object KeepSetFingerprint {
         for (member in sorted) {
             digest.update(member.gav.toByteArray(Charsets.UTF_8))
             digest.update(0)
-            appendFileFingerprint(digest, member.fingerprintFile)
+            digest.update(memberFingerprints.getValue(member).toByteArray(Charsets.UTF_8))
             digest.update(0)
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return DetailedFingerprint(
+            keepSetFingerprint = digest.digest().joinToString("") { "%02x".format(it) },
+            memberFingerprints = memberFingerprints,
+        )
     }
 
     /** Fingerprint for one member, independent of the rest of the keep-set. */
@@ -623,12 +639,9 @@ object KeepSetFingerprint {
                 digest.update("missing".toByteArray(Charsets.UTF_8))
                 return
             }
+        val buffer = ByteArray(64 * 1024)
         if (attrs.isRegularFile) {
-            digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
-            digest.update(0)
-            digest.update(attrs.size().toString().toByteArray(Charsets.UTF_8))
-            digest.update(0)
-            digest.update(attrs.lastModifiedTime().toMillis().toString().toByteArray(Charsets.UTF_8))
+            appendRegularFileFingerprint(digest, file, attrs.size(), buffer)
             return
         }
         digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
@@ -651,15 +664,32 @@ object KeepSetFingerprint {
             }
             .sortedBy { it.first.absolutePath }
             .forEach { (child, childAttrs) ->
-                digest.update(child.absolutePath.toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                digest.update(childAttrs.size().toString().toByteArray(Charsets.UTF_8))
-                digest.update(0)
-                digest.update(
-                    childAttrs.lastModifiedTime().toMillis().toString().toByteArray(Charsets.UTF_8),
-                )
-                digest.update(0)
+                appendRegularFileFingerprint(digest, child, childAttrs.size(), buffer)
             }
+    }
+
+    private fun appendRegularFileFingerprint(
+        digest: MessageDigest,
+        file: File,
+        size: Long,
+        buffer: ByteArray,
+    ) {
+        digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        digest.update(size.toString().toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        try {
+            Files.newInputStream(file.toPath()).use { input ->
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    if (read > 0) digest.update(buffer, 0, read)
+                }
+            }
+        } catch (error: IOException) {
+            digest.update("unreadable".toByteArray(Charsets.UTF_8))
+        }
+        digest.update(0)
     }
 }
 

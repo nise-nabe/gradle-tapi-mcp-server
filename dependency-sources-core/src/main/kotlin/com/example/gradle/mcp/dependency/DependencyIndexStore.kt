@@ -136,11 +136,12 @@ class DependencyIndexStore : AutoCloseable {
         request: IndexRequest,
         keepSet: ResolvedKeepSet,
     ): IndexResult {
-        val fingerprint = KeepSetFingerprint.compute(
+        val fingerprintResult = KeepSetFingerprint.computeDetailed(
             tokenMode = request.tokenMode,
             keepSetMode = keepSet.mode,
             members = keepSet.members,
         )
+        val fingerprint = fingerprintResult.keepSetFingerprint
         val indexDir = resolveIndexDir(request.projectDirectory, request.tokenMode)
         val key = cacheKey(request.projectDirectory, request.tokenMode, indexDir)
 
@@ -194,6 +195,7 @@ class DependencyIndexStore : AutoCloseable {
                     tokenMode = request.tokenMode,
                     fingerprint = fingerprint,
                     keepSetMode = keepSet.mode,
+                    memberFingerprints = fingerprintResult.memberFingerprints,
                 )
             } else {
                 null
@@ -274,6 +276,7 @@ class DependencyIndexStore : AutoCloseable {
         tokenMode: TokenMode,
         fingerprint: String,
         keepSetMode: String,
+        memberFingerprints: Map<KeepSetMember, String>,
     ): MemberShardBuild {
         val shardRoot = File(
             projectDirectory,
@@ -286,7 +289,7 @@ class DependencyIndexStore : AutoCloseable {
         var reusedMemberCount = 0
         try {
             for (member in members) {
-                val memberFingerprint = KeepSetFingerprint.computeMember(tokenMode, member)
+                val memberFingerprint = memberFingerprints.getValue(member)
                 val shardDir = File(shardRoot, memberFingerprint)
                 currentShardNames.add(memberFingerprint)
                 val loaded =
