@@ -71,4 +71,55 @@ class DependencyIndexStoreIncrementalTest {
 
         forced.reusedMemberCount shouldBe null
     }
+
+    @Test
+    fun `merged member shards produce the same hits as direct indexing`() {
+        val first = File(tempDir, "equiv-first").apply { mkdirs() }
+        val second = File(tempDir, "equiv-second").apply { mkdirs() }
+        File(first, "A.kt").writeText(
+            "class Alpha\nfun use() { Shared(); Alpha() }\n",
+        )
+        File(second, "B.kt").writeText(
+            "class Beta\nfun useBeta() { Shared(); Beta() }\n",
+        )
+        val members = listOf(
+            KeepSetMember(gav = "local:first:0", sourceRoot = first),
+            KeepSetMember(gav = "local:second:0", sourceRoot = second),
+        )
+        val direct = NameLocateIndex.build(
+            members = members,
+            tokenMode = TokenMode.IDENTS,
+            fingerprint = "0".repeat(64),
+            keepSetMode = "explicit",
+        )
+        val project = File(tempDir, "equiv-project").apply { mkdirs() }
+        val store = DependencyIndexStore()
+        store.index(
+            IndexRequest(
+                projectDirectory = project,
+                tokenMode = TokenMode.IDENTS,
+                sourcePaths = listOf(
+                    SourcePathRef(first, group = "local", name = "first", version = "0"),
+                    SourcePathRef(second, group = "local", name = "second", version = "0"),
+                ),
+            ),
+            connection = null,
+        )
+
+        for (name in listOf("Shared", "Alpha", "Beta")) {
+            val expected = direct.locate(name, limit = Int.MAX_VALUE)
+            val actual = store.search(
+                SearchRequest(
+                    projectDirectory = project,
+                    query = name,
+                    tokenMode = TokenMode.IDENTS,
+                    limit = Int.MAX_VALUE,
+                ),
+            ).hits.map { it.copy(sourceRoot = null) }
+            actual shouldBe expected
+        }
+        direct.close()
+    }
+
+
 }

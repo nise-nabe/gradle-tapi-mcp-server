@@ -218,11 +218,6 @@ class DependencyIndexStore : AutoCloseable {
         connection: ProjectConnection?,
     ): IndexResult = index(request, resolveKeepSet(request, connection))
 
-    /**
-     * Rebuilds the whole-keep-set index while reusing unchanged member-local postings.
-     * Member shards are content-addressed by their own source fingerprint, so changing one
-     * dependency does not require lexing sources for unchanged dependencies again.
-     */
     private fun sweepStaleMemberShards(shardRoot: File, currentShardNames: Set<String>) {
         val staleBefore = System.currentTimeMillis() - STALE_MEMBER_SHARD_AGE_MS
         shardRoot.listFiles()
@@ -240,6 +235,11 @@ class DependencyIndexStore : AutoCloseable {
         val reusedMemberCount: Int,
     )
 
+    /**
+     * Rebuilds the whole-keep-set index while reusing unchanged member-local postings.
+     * Member shards are content-addressed by their own source fingerprint, so changing one
+     * dependency does not require lexing sources for unchanged dependencies again.
+     */
     private fun buildReusingMemberShards(
         projectDirectory: File,
         members: List<KeepSetMember>,

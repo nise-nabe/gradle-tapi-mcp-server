@@ -405,7 +405,7 @@ class NameLocateIndex private constructor(
          * Used for incremental rebuilds: unchanged members reuse their persisted postings,
          * while document IDs are remapped into the whole keep-set's document order.
          */
-        fun mergeMemberIndexes(
+        internal fun mergeMemberIndexes(
             shards: List<NameLocateIndex>,
             tokenMode: TokenMode,
             fingerprint: String,
@@ -603,7 +603,7 @@ object KeepSetFingerprint {
     }
 
     /** Fingerprint for one member, independent of the rest of the keep-set. */
-    fun computeMember(tokenMode: TokenMode, member: KeepSetMember): String {
+    internal fun computeMember(tokenMode: TokenMode, member: KeepSetMember): String {
         val digest = MessageDigest.getInstance("SHA-256")
         digest.update(IndexFormat.VERSION.toString().toByteArray(Charsets.UTF_8))
         digest.update(0)
