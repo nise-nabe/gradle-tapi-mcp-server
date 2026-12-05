@@ -10,7 +10,7 @@ dependencies:
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:645b258904a88dd789a5261b415ca8ba67e56345fcbe273a1dbeda4151895149
+  content_hash: sha256:f9f70c2efc080305197ca0c96193994e2b02cc15c316752bb0459c5823c32a10
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
@@ -200,9 +200,6 @@ dependencies:
   - .agents/skills/github-release
   - .agents/skills/github-release/LICENSE
   - .agents/skills/github-release/SKILL.md
-  - .agents/skills/intellij-ui-guidelines
-  - .agents/skills/intellij-ui-guidelines/LICENSE
-  - .agents/skills/intellij-ui-guidelines/SKILL.md
   - .agents/skills/issue-to-pr
   - .agents/skills/issue-to-pr/LICENSE
   - .agents/skills/issue-to-pr/SKILL.md
@@ -217,8 +214,6 @@ dependencies:
     .agents/skills/cloud-github/SKILL.md: sha256:c84dcb01f095845aea3f8c6bc1ff57dc142f62b57eff19b1b2cfa75da0774239
     .agents/skills/github-release/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
     .agents/skills/github-release/SKILL.md: sha256:fb4ce9925225d6e6441c9544fb79ed906d9e682ed03061470a35ab20b44132b8
-    .agents/skills/intellij-ui-guidelines/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
-    .agents/skills/intellij-ui-guidelines/SKILL.md: sha256:bd8a47e4070f28e9e4e07ec2f27a0e68134c0672edec8476ca6518c0f962dbad
     .agents/skills/issue-to-pr/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
     .agents/skills/issue-to-pr/SKILL.md: sha256:e3b13cde066ef085aacb1a075fe84eae542267eedaf266742c111a8815842b46
     .agents/skills/pr-review-response/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
@@ -226,6 +221,12 @@ dependencies:
     .agents/skills/workflow-router/LICENSE: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
     .agents/skills/workflow-router/SKILL.md: sha256:283d8247c611f7500155924ed844b8312a4c6124746728482571beb4f2321648
   content_hash: sha256:805168337e6d1714728c9abfc59b5bebea50b182070cc55539f0c8d65d777754
+  skill_subset:
+  - cloud-github
+  - github-release
+  - issue-to-pr
+  - pr-review-response
+  - workflow-router
   declared_license: MIT
   carried_licenses:
   - path: .apm/skills/cloud-github/LICENSE
@@ -979,33 +980,6 @@ deployments:
   - gradle/gradle-skills/skills/gradle-wrapper-upgrade
   active_owner: gradle/gradle-skills/skills/gradle-wrapper-upgrade
   content_hash: sha256:766117870a0f7e7a2bb3567ab5c08991b5a02481f5c008a882545493340d75cc
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/intellij-ui-guidelines
-  runtime: null
-  scope: project
-  owners:
-  - nise-nabe/agent-workflows/plugins/agent-workflows
-  active_owner: nise-nabe/agent-workflows/plugins/agent-workflows
-  content_hash: null
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/intellij-ui-guidelines/LICENSE
-  runtime: null
-  scope: project
-  owners:
-  - nise-nabe/agent-workflows/plugins/agent-workflows
-  active_owner: nise-nabe/agent-workflows/plugins/agent-workflows
-  content_hash: sha256:a0b2667e59d753f416015f78affccb2b13c9201f2574435f9699b485fb291331
-- kind: project-relative
-  target: copilot
-  value: .agents/skills/intellij-ui-guidelines/SKILL.md
-  runtime: null
-  scope: project
-  owners:
-  - nise-nabe/agent-workflows/plugins/agent-workflows
-  active_owner: nise-nabe/agent-workflows/plugins/agent-workflows
-  content_hash: sha256:bd8a47e4070f28e9e4e07ec2f27a0e68134c0672edec8476ca6518c0f962dbad
 - kind: project-relative
   target: copilot
   value: .agents/skills/issue-to-pr
