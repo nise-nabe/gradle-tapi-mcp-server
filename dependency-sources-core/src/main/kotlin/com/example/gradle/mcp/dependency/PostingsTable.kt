@@ -94,7 +94,33 @@ internal sealed class PostingsTable : AutoCloseable {
         }
 
         fun writePacked(directory: File, entries: List<Pair<ByteArray, Int>>) {
-            File(directory, NameLocateIndex.POSTINGS_NAME).writeBytes(packInMemory(entries))
+            val nameCount = entries.size
+            val dataBase = offsetTableBase(nameCount)
+            val blobBytesLong = entries.fold(0L) { acc, (blob, _) -> acc + blob.size }
+            val totalSizeLong = dataBase.toLong() + blobBytesLong
+            require(totalSizeLong in 0..Int.MAX_VALUE.toLong()) {
+                "packed postings size $totalSizeLong exceeds Int.MAX_VALUE"
+            }
+            File(directory, NameLocateIndex.POSTINGS_NAME).outputStream().buffered().use { out ->
+                writeIntLe(out, nameCount)
+                var dataOffset = 0
+                for ((blob, count) in entries) {
+                    writeIntLe(out, count)
+                    writeIntLe(out, dataOffset)
+                    writeIntLe(out, blob.size)
+                    dataOffset += blob.size
+                }
+                for ((blob, _) in entries) {
+                    out.write(blob)
+                }
+            }
+        }
+
+        private fun writeIntLe(out: java.io.OutputStream, value: Int) {
+            out.write(value)
+            out.write(value ushr 8)
+            out.write(value ushr 16)
+            out.write(value ushr 24)
         }
 
         fun mmap(file: File): PostingsTable {
