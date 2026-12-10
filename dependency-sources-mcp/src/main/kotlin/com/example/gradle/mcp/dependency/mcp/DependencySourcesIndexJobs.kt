@@ -59,11 +59,19 @@ class DependencySourcesIndexJobs(
             )
         val previous = activeByProject.putIfAbsent(projectKey, job)
         if (previous != null) {
-            throw DependencySourcesIndexingConflictException(
-                "Dependency-sources indexing already running for ${projectDirectory.path} " +
-                    "(indexId=${previous.indexId}, status=${previous.status()}). " +
-                    "Poll gradle_get_dependency_sources_index_status or wait for completion.",
-            )
+            val activeJob =
+                if (previous.isTerminal() && activeByProject.remove(projectKey, previous)) {
+                    activeByProject.putIfAbsent(projectKey, job)
+                } else {
+                    previous
+                }
+            if (activeJob != null) {
+                throw DependencySourcesIndexingConflictException(
+                    "Dependency-sources indexing already running for ${projectDirectory.path} " +
+                        "(indexId=${activeJob.indexId}, status=${activeJob.status()}). " +
+                        "Poll gradle_get_dependency_sources_index_status or wait for completion.",
+                )
+            }
         }
         jobs[indexId] = job
         try {
