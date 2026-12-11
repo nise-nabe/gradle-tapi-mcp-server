@@ -63,7 +63,7 @@ class DependencySourcesIndexJobs(
                 if (previous.isTerminal() && activeByProject.remove(projectKey, previous)) {
                     activeByProject.putIfAbsent(projectKey, job)
                 } else {
-                    previous
+                    activeByProject[projectKey] ?: previous
                 }
             if (activeJob != null) {
                 throw DependencySourcesIndexingConflictException(
