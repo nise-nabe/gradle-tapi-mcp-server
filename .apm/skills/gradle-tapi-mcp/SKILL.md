@@ -7,7 +7,7 @@ description: >-
 
 # Gradle Tooling API MCP
 
-The `gradle` MCP server (release v0.17.0) is configured by APM-generated `.cursor/mcp.json` / `.mcp.json`.
+The `gradle` MCP server (release v0.17.1) is configured by APM-generated `.cursor/mcp.json` / `.mcp.json`.
 Both launch `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`, which downloads the release JAR to
 `~/.local/share/gradle-tapi-mcp-server/`, verifies its SHA-256, and exposes it via a stable
 `gradle-tapi-mcp-server.jar` symlink. `GRADLE_PROJECT_DIR` defaults to the MCP process working
