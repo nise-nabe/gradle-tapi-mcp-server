@@ -5,7 +5,7 @@ plugins {
 }
 
 group = "com.example"
-version = "0.17.0"
+version = "0.17.1"
 
 java {
     toolchain {
