@@ -25,6 +25,7 @@ import java.io.File
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class DependencySourcesFacadeTest {
@@ -1072,6 +1073,40 @@ class DependencySourcesFacadeTest {
                 )
             }
         error.message shouldContain "Invalid project path"
+    }
+
+    @Test
+    fun `terminal job does not block a new index before worker cleanup`() {
+        val project = File(tempDir, "proj-terminal-cleanup").apply { mkdirs() }
+        val jobs = DependencySourcesIndexJobs(foregroundDetachTimeoutMs = 5_000)
+        val terminalVisible = CountDownLatch(1)
+        val releaseWorker = CountDownLatch(1)
+        jobs.start(
+            projectDirectory = project,
+            tokenMode = "idents",
+            projectPath = null,
+        ) { job ->
+            job.markSucceeded(mapOf("docCount" to 1))
+            terminalVisible.countDown()
+            releaseWorker.await()
+            mapOf("docCount" to 1)
+        }
+        terminalVisible.await(10, TimeUnit.SECONDS) shouldBe true
+
+        val second =
+            try {
+                jobs.start(
+                    projectDirectory = project,
+                    tokenMode = "idents",
+                    projectPath = null,
+                ) {
+                    mapOf("docCount" to 2)
+                }
+            } finally {
+                releaseWorker.countDown()
+            }
+        second.await(10_000) shouldBe true
+        jobs.shutdown()
     }
 
     @Test

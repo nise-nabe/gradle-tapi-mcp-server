@@ -57,7 +57,7 @@ class DependencySourcesIndexJobs(
                 tokenMode = tokenMode,
                 projectPath = projectPath,
             )
-        val previous = activeByProject.putIfAbsent(projectKey, job)
+        val previous = claimProject(projectKey, job)
         if (previous != null) {
             throw DependencySourcesIndexingConflictException(
                 "Dependency-sources indexing already running for ${projectDirectory.path} " +
@@ -93,6 +93,14 @@ class DependencySourcesIndexJobs(
             )
         }
         return job
+    }
+
+    private fun claimProject(projectKey: String, job: IndexJob): IndexJob? {
+        while (true) {
+            val previous = activeByProject.putIfAbsent(projectKey, job) ?: return null
+            if (!previous.isTerminal()) return previous
+            activeByProject.remove(projectKey, previous)
+        }
     }
 
     fun get(indexId: String): IndexJob? = jobs[indexId]
