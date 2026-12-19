@@ -22,6 +22,7 @@ internal object GradleProblemsReportReader {
             """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
         )
     private val skippedDirectoryNames = setOf(".gradle", ".git", "node_modules", ".idea")
+    private const val REPORT_FINISH_SKEW_MS = 5_000L
 
     fun problemsForFailedCompile(
         artifacts: PersistedBuildArtifacts,
@@ -36,8 +37,9 @@ internal object GradleProblemsReportReader {
         }
         val projectDirectory = projectDirectory(artifacts.recordDir) ?: return emptyList()
         val startedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.startedAt) ?: return emptyList()
+        val finishedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.finishedAt)
         val baseline = readBaseline(artifacts.recordDir)
-        return reportFiles(projectDirectory, startedAtMillis, baseline)
+        return reportFiles(projectDirectory, startedAtMillis, finishedAtMillis, baseline)
             .flatMap { readProblems(it) }
             .filter { it.severity.equals("error", ignoreCase = true) }
     }
@@ -77,17 +79,26 @@ internal object GradleProblemsReportReader {
 
     internal fun allReportFiles(projectDirectory: File): List<File> {
         val found = mutableListOf<File>()
-        search(projectDirectory, found, startedAtMillis = 0L, baseline = emptyMap(), depth = 0, requireFresh = false)
+        search(
+            projectDirectory,
+            found,
+            startedAtMillis = 0L,
+            finishedAtMillis = null,
+            baseline = emptyMap(),
+            depth = 0,
+            requireFresh = false,
+        )
         return found
     }
 
     internal fun reportFiles(
         projectDirectory: File,
         startedAtMillis: Long,
+        finishedAtMillis: Long?,
         baseline: Map<String, Long>,
     ): List<File> {
         val found = mutableListOf<File>()
-        search(projectDirectory, found, startedAtMillis, baseline, 0, requireFresh = true)
+        search(projectDirectory, found, startedAtMillis, finishedAtMillis, baseline, 0, requireFresh = true)
         return found
     }
 
@@ -110,6 +121,7 @@ internal object GradleProblemsReportReader {
         dir: File,
         found: MutableList<File>,
         startedAtMillis: Long,
+        finishedAtMillis: Long?,
         baseline: Map<String, Long>,
         depth: Int,
         requireFresh: Boolean,
@@ -118,12 +130,14 @@ internal object GradleProblemsReportReader {
             return
         }
         val report = File(dir, "build/reports/problems/problems-report.html")
-        if (report.isFile && (!requireFresh || isCurrentBuildReport(report, startedAtMillis, baseline))) {
+        if (report.isFile &&
+            (!requireFresh || isCurrentBuildReport(report, startedAtMillis, finishedAtMillis, baseline))
+        ) {
             found.add(report)
         }
         dir.listFiles()?.forEach { child ->
             if (child.isDirectory && child.name != "build") {
-                search(child, found, startedAtMillis, baseline, depth + 1, requireFresh)
+                search(child, found, startedAtMillis, finishedAtMillis, baseline, depth + 1, requireFresh)
             }
         }
     }
@@ -131,9 +145,13 @@ internal object GradleProblemsReportReader {
     private fun isCurrentBuildReport(
         report: File,
         startedAtMillis: Long,
+        finishedAtMillis: Long?,
         baseline: Map<String, Long>,
     ): Boolean {
         if (!report.isFile || report.lastModified() < startedAtMillis) {
+            return false
+        }
+        if (finishedAtMillis != null && report.lastModified() > finishedAtMillis + REPORT_FINISH_SKEW_MS) {
             return false
         }
         val previous = baseline[report.canonicalPath] ?: return true

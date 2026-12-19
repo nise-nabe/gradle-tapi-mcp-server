@@ -1559,6 +1559,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()
@@ -1568,6 +1569,72 @@ class BuildRecordStoreTest {
             (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
             problem["details"] shouldBe "cannot find symbol"
             problem["severity"] shouldBe "error"
+        }
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.GRADLE_FAILURES_FILE}").isFile shouldBe true
+    }
+
+    @Test
+    fun `loadStatus keeps recovered compile problems after a later report rewrite`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-persist-recovered-problems"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val report = File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                <html><body>
+                <script type="application/json" id="diagnostics">
+                [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"}]
+                </script>
+                </body></html>
+                """.trimIndent(),
+            )
+            setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        }
+
+        val first = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        (first["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+        }
+
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:10:00Z").toEpochMilli())
+
+        val second = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        (second["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
         }
     }
 
@@ -1607,6 +1674,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()

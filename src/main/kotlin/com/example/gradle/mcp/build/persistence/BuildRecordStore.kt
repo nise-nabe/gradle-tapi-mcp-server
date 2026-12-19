@@ -301,16 +301,48 @@ class BuildRecordStore(
         if (gradleResult == null && mcpResult == null) {
             return null
         }
-        return PersistedBuildArtifacts(
+        val events = readEvents(recordDir)
+        val artifacts = PersistedBuildArtifacts(
             recordDir = recordDir,
             gradleResult = gradleResult,
             gradleFailures = readGradleFailures(recordDir),
             mcpResult = mcpResult,
             stdout = readLogFile(recordDir, McpBuildRecordPaths.STDOUT_LOG, mcpResult?.stdoutTotalChars),
             stderr = readLogFile(recordDir, McpBuildRecordPaths.STDERR_LOG, mcpResult?.stderrTotalChars),
-            events = readEvents(recordDir),
+            events = events,
             eventsLastModified = eventsFileLastModified(recordDir),
         )
+        return persistRecoveredProblems(artifacts)
+    }
+
+    private fun persistRecoveredProblems(artifacts: PersistedBuildArtifacts): PersistedBuildArtifacts {
+        val resolved = BuildPersistenceContract.resolve(
+            artifacts.gradleResult,
+            artifacts.mcpResult,
+            artifacts.events,
+            artifacts.eventsLastModified,
+            artifacts.stdout.text,
+            artifacts.stderr.text,
+        )
+        val recovered = GradleProblemsReportReader.problemsForFailedCompile(
+            artifacts,
+            resolved.status,
+            resolved.status == BuildProgressTracker.STATUS_RUNNING,
+        )
+        if (recovered.isEmpty()) {
+            return artifacts
+        }
+        val existing = artifacts.gradleFailures ?: GradleBuildFailures()
+        val mergedProblems = ProblemsSerializer.mergedDistinct(existing.problems, recovered)
+        if (mergedProblems == existing.problems) {
+            return artifacts.copy(gradleFailures = existing)
+        }
+        val updated = existing.copy(problems = mergedProblems)
+        writeAtomically(
+            File(artifacts.recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
+            encodeMcpJson(updated),
+        )
+        return artifacts.copy(gradleFailures = updated)
     }
 
     internal fun readGradleResult(recordDir: File): GradleBuildResult? =
