@@ -153,4 +153,11 @@ class McpConfigurationCacheRecorderFailuresTest {
         problems.single()["severity"] shouldBe "error"
         problems.single()["groupPath"] shouldBe listOf("Compilation", "Java")
     }
+
+    @Test
+    fun `classifies MultipleFailuresError as an assertion failure`() {
+        val failureType = supportClass.getMethod("testFailureTypeFromException", String::class.java)
+            .invoke(null, "org.opentest4j.MultipleFailuresError")
+        failureType shouldBe "assertion"
+    }
 }

@@ -128,7 +128,8 @@ class McpBuildRecorderSupport {
         }
         def simpleName = exceptionType.tokenize('.').last()
         if (simpleName.endsWith("AssertionError") || simpleName.endsWith("AssertionFailedError") ||
-            simpleName.endsWith("ComparisonFailure")) {
+            simpleName.endsWith("ComparisonFailure") || simpleName == "MultipleFailuresError" ||
+            simpleName == "MultipleAssertionsError") {
             return "assertion"
         }
         return "framework"
