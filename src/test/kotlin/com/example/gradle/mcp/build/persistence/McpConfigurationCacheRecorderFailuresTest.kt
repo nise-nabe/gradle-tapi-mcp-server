@@ -256,7 +256,6 @@ class McpConfigurationCacheRecorderFailuresTest {
 
     @Test
     fun `keeps XML fallback for a later test when only an earlier test finished`() {
-        val finishedClasses = linkedSetOf<String>()
         val finishedTestKeys = linkedSetOf<String>()
         supportClass.getMethod(
             "rememberListenerTest",
@@ -269,13 +268,11 @@ class McpConfigurationCacheRecorderFailuresTest {
 
         val firstCovered = xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
-            finishedClasses,
             finishedTestKeys,
             ":test",
         )
         val laterCovered = xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
-            finishedClasses,
             finishedTestKeys,
             ":test",
         )
@@ -285,11 +282,7 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
-    fun `keeps XML fallback for an unfinished test after the class suite finishes`() {
-        val finishedClasses = linkedSetOf(
-            supportClass.getMethod("listenerClassKey", String::class.java, String::class.java)
-                .invoke(null, ":test", "com.example.FooTest") as String,
-        )
+    fun `keeps XML fallback for an unfinished test after another test in the class finishes`() {
         val finishedTestKeys = linkedSetOf<String>()
         supportClass.getMethod(
             "rememberListenerTest",
@@ -302,7 +295,6 @@ class McpConfigurationCacheRecorderFailuresTest {
 
         xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
-            finishedClasses,
             finishedTestKeys,
             ":test",
         ) shouldBe false
@@ -322,7 +314,6 @@ class McpConfigurationCacheRecorderFailuresTest {
 
         xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
-            emptySet<String>(),
             finishedTestKeys,
             ":lib:test",
         ) shouldBe false
@@ -342,7 +333,6 @@ class McpConfigurationCacheRecorderFailuresTest {
 
         xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "custom display"),
-            emptySet<String>(),
             finishedTestKeys,
             ":test",
         ) shouldBe true
@@ -379,14 +369,18 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
-    fun `treats only the class suite as a finished test class`() {
-        val classSuite = supportClass.getMethod("isFinishedTestClassSuite", Any::class.java)
-            .invoke(null, TestDescriptorStub("com.example.FooTest", "com.example.FooTest"))
-        val methodSuite = supportClass.getMethod("isFinishedTestClassSuite", Any::class.java)
-            .invoke(null, TestDescriptorStub("com.example.FooTest", "param(String)"))
+    fun `owns included-build task paths only for the recording build`() {
+        val owns = supportClass.getMethod(
+            "ownsTaskPath",
+            String::class.java,
+            Collection::class.java,
+            String::class.java,
+        )
 
-        classSuite shouldBe true
-        methodSuite shouldBe false
+        owns.invoke(null, ":", listOf("included"), ":lib:test") shouldBe true
+        owns.invoke(null, ":", listOf("included"), ":included:lib:test") shouldBe false
+        owns.invoke(null, ":included", emptyList<String>(), ":included:lib:test") shouldBe true
+        owns.invoke(null, ":included", emptyList<String>(), ":app:test") shouldBe false
     }
 
     @Test
@@ -450,7 +444,6 @@ class McpConfigurationCacheRecorderFailuresTest {
 
     private fun xmlOutcomeCovered(
         outcome: Map<String, String>,
-        finishedClasses: Set<String>,
         finishedTestKeys: Set<String>,
         taskPath: String,
     ): Boolean =
@@ -458,9 +451,8 @@ class McpConfigurationCacheRecorderFailuresTest {
             "xmlOutcomeCoveredByListener",
             Map::class.java,
             Set::class.java,
-            Set::class.java,
             String::class.java,
-        ).invoke(null, outcome, finishedClasses, finishedTestKeys, taskPath) as Boolean
+        ).invoke(null, outcome, finishedTestKeys, taskPath) as Boolean
 }
 
 private class TestResultStub(
@@ -469,12 +461,4 @@ private class TestResultStub(
 ) {
     fun getException(): RuntimeException = exception
     fun getFailures(): List<Map<String, Any?>> = failures
-}
-
-private class TestDescriptorStub(
-    private val className: String,
-    private val name: String,
-) {
-    fun getClassName(): String = className
-    fun getName(): String = name
 }

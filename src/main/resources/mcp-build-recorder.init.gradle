@@ -265,41 +265,53 @@ class McpBuildRecorderSupport {
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
 
+    static String buildIdentityPath(def gradle) {
+        try {
+            def identity = gradle?.identityPath?.toString()
+            if (identity) {
+                return identity
+            }
+        } catch (Exception ignored) {
+        }
+        return ':'
+    }
+
+    static List<String> includedBuildNames(def gradle) {
+        try {
+            return (gradle?.includedBuilds ?: []).collect { it.name }.findAll { it }
+        } catch (Exception ignored) {
+            return []
+        }
+    }
+
     static String compositeTaskPath(def gradle, String taskPath) {
         if (taskPath == null) {
             return null
         }
-        def names = []
-        def current = gradle
-        while (current != null) {
-            def parent = null
-            try {
-                parent = current.parent
-            } catch (Exception ignored) {
-                parent = null
-            }
-            if (parent == null) {
-                break
-            }
-            def name = null
-            try {
-                name = current.rootProject?.name
-            } catch (Exception ignored) {
-                name = null
-            }
-            if (name) {
-                names.add(0, name)
-            }
-            current = parent
-        }
-        if (names.isEmpty()) {
+        def identity = buildIdentityPath(gradle)
+        if (identity == ':' || identity.isEmpty()) {
             return taskPath
         }
-        def prefix = names.collect { ":${it}" }.join('')
-        if (taskPath == ':') {
-            return prefix
+        if (taskPath == identity || taskPath.startsWith(identity + ':')) {
+            return taskPath
         }
-        return taskPath.startsWith(':') ? prefix + taskPath : "${prefix}:${taskPath}"
+        if (taskPath == ':') {
+            return identity
+        }
+        return taskPath.startsWith(':') ? identity + taskPath : "${identity}:${taskPath}"
+    }
+
+    static boolean ownsTaskPath(String identityPath, Collection includedBuildNames, String taskPath) {
+        if (taskPath == null) {
+            return true
+        }
+        def identity = identityPath ?: ':'
+        if (identity != ':') {
+            return taskPath == identity || taskPath.startsWith(identity + ':')
+        }
+        return !(includedBuildNames ?: []).any { name ->
+            name && (taskPath == ":${name}" || taskPath.startsWith(":${name}:"))
+        }
     }
 }
 
@@ -399,6 +411,7 @@ if (!configurationCacheRequested) {
             displayName : recordedPath,
         ])
         if (task instanceof Test) {
+            def recordedTestPath = recordedPath
             task.addTestListener(new TestListener() {
                 @Override
                 void beforeSuite(TestDescriptor descriptor) {}
@@ -414,6 +427,7 @@ if (!configurationCacheRequested) {
                         displayName : "${descriptor.className}.${descriptor.name}",
                         className   : descriptor.className,
                         methodName  : descriptor.name,
+                        taskPath    : recordedPath,
                     ])
                 }
 
@@ -432,6 +446,7 @@ if (!configurationCacheRequested) {
                         outcome     : result.exception?.message,
                         className   : descriptor.className,
                         methodName  : descriptor.name,
+                        taskPath    : recordedTestPath,
                     ]
                     if (type == "TEST_FAIL") {
                         event.failureMessage = result.exception?.message
@@ -448,6 +463,14 @@ if (!configurationCacheRequested) {
     }
 
     gradle.taskGraph.afterTask { task, state ->
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
+        if (!McpBuildRecorderSupport.ownsTaskPath(
+            McpBuildRecorderSupport.buildIdentityPath(gradle),
+            McpBuildRecorderSupport.includedBuildNames(gradle),
+            recordedPath,
+        )) {
+            return
+        }
         gradle.ext.mcpEnsureLauncherContext()
         def cancellationMessage = McpBuildRecorderSupport.cancellationMessage(state.failure)
         def type = state.failure != null ? (cancellationMessage != null ? "TASK_CANCEL" : "TASK_FAIL") :
@@ -455,7 +478,7 @@ if (!configurationCacheRequested) {
         gradle.ext.mcpAppendEvent([
             ts          : java.time.Instant.now().toString(),
             type        : type,
-            displayName : McpBuildRecorderSupport.compositeTaskPath(gradle, task.path),
+            displayName : recordedPath,
             outcome     : cancellationMessage ?: state.failure?.message,
         ])
     }

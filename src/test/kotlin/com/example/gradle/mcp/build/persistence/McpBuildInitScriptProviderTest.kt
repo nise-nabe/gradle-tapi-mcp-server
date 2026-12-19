@@ -12,6 +12,7 @@ class McpBuildInitScriptProviderTest {
         script shouldContain "projectDirectoryFromMetadataPath(gradle.ext.mcpLauncherMetadataPath)"
         script shouldContain "mcpProjectProperty(\"mcp.launcherMetadata\")"
         script shouldContain "mcpProjectProperty(\"mcp.ccInitScript\")"
+        script shouldContain "taskPath    : recordedPath"
         script shouldNotContain "gradle.rootProject.projectDir"
     }
 
@@ -64,6 +65,7 @@ class McpBuildInitScriptProviderTest {
         script shouldContain "\"TEST_START\""
         script shouldContain "recordTaskStart"
         script shouldContain "addTestListener"
+        script shouldContain "ownsTaskPath"
     }
 
     @Test

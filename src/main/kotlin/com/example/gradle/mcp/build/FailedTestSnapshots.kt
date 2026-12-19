@@ -193,10 +193,13 @@ internal fun removeCompatible(
     candidate: FailedTestSnapshot,
 ): FailedTestSnapshot? {
     target.remove(candidate.identityKey())?.let { return it }
-    val matchKey = target.entries.firstOrNull { (_, existing) ->
+    val matches = target.entries.filter { (_, existing) ->
         compatibleIdentity(existing, candidate)
-    }?.key ?: return null
-    return target.remove(matchKey)
+    }
+    if (matches.size != 1) {
+        return null
+    }
+    return target.remove(matches.single().key)
 }
 
 internal fun compatibleIdentity(left: FailedTestSnapshot, right: FailedTestSnapshot): Boolean {
