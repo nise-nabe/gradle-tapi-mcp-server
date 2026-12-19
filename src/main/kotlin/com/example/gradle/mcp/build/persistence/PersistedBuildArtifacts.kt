@@ -7,6 +7,7 @@ import java.time.Instant
 data class PersistedBuildArtifacts(
     val recordDir: File,
     val gradleResult: GradleBuildResult?,
+    val gradleFailures: GradleBuildFailures? = null,
     val mcpResult: McpBuildResult?,
     val stdout: CapturedStreamSnapshot,
     val stderr: CapturedStreamSnapshot,

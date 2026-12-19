@@ -1,0 +1,212 @@
+package com.example.gradle.mcp.build.persistence
+
+import groovy.lang.GroovyClassLoader
+import io.kotest.matchers.collections.shouldHaveSize
+import io.kotest.matchers.shouldBe
+import org.junit.jupiter.api.AfterAll
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.TestInstance
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+
+/**
+ * Compiles configuration-cache recorder helpers without starting a Gradle daemon.
+ */
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class McpConfigurationCacheRecorderFailuresTest {
+    private val loader = GroovyClassLoader(javaClass.classLoader)
+    private val supportClass = loader.parseClass(
+        McpBuildRecorderCancellationTest.extractSupportClass(
+            McpConfigurationCacheRecorderFailuresTest::class.java
+                .getResource("/mcp-build-recorder-configuration-cache.init.gradle")
+                ?.readText()
+                ?: error("configuration-cache init script not found"),
+        ),
+        "McpBuildRecorderSupport.groovy",
+    )
+
+    @AfterAll
+    fun closeLoader() {
+        loader.close()
+    }
+
+    @Test
+    fun `reads a failed testcase from JUnit XML`(@TempDir tempDir: File) {
+        val xml = File(tempDir, "TEST-com.example.FooTest.xml")
+        xml.writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="com.example.FooTest" tests="1" failures="1">
+              <testcase name="bar()" classname="com.example.FooTest">
+                <failure message="expected:&lt;1&gt; but was:&lt;0&gt;" type="org.opentest4j.AssertionFailedError">stack</failure>
+              </testcase>
+            </testsuite>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val outcomes = supportClass.getMethod("readTestOutcomes", File::class.java)
+            .invoke(null, xml) as List<Map<String, Any?>>
+
+        outcomes shouldHaveSize 1
+        outcomes.single()["result"] shouldBe "failed"
+        outcomes.single()["className"] shouldBe "com.example.FooTest"
+        outcomes.single()["methodName"] shouldBe "bar()"
+        outcomes.single()["failureType"] shouldBe "assertion"
+        outcomes.single()["exceptionType"] shouldBe "org.opentest4j.AssertionFailedError"
+    }
+
+    @Test
+    fun `finds default test-results XML for a task path`(@TempDir projectDir: File) {
+        val xmlDir = File(projectDir, "app/build/test-results/test").apply { mkdirs() }
+        File(xmlDir, "TEST-com.example.FooTest.xml").writeText("<testsuite/>")
+
+        @Suppress("UNCHECKED_CAST")
+        val files = supportClass.getMethod(
+            "testResultXmlFiles",
+            File::class.java,
+            String::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, ":app:test", 0L) as List<File>
+
+        files.map { it.name } shouldBe listOf("TEST-com.example.FooTest.xml")
+    }
+
+    @Test
+    fun `ignores stale test XML and problems reports from a previous build`(@TempDir projectDir: File) {
+        val xmlDir = File(projectDir, "app/build/test-results/test").apply { mkdirs() }
+        val xml = File(xmlDir, "TEST-com.example.FooTest.xml").apply { writeText("<testsuite/>") }
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        val report = File(reportDir, "problems-report.html").apply { writeText("<html></html>") }
+        xml.setLastModified(1_000L)
+        report.setLastModified(1_000L)
+
+        @Suppress("UNCHECKED_CAST")
+        val xmlFiles = supportClass.getMethod(
+            "testResultXmlFiles",
+            File::class.java,
+            String::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, ":app:test", 2_000L) as List<File>
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "problemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, 2_000L) as List<File>
+        @Suppress("UNCHECKED_CAST")
+        val missingStartXml = supportClass.getMethod(
+            "allTestResultXmlFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, null) as List<File>
+
+        xmlFiles.shouldHaveSize(0)
+        reports.shouldHaveSize(0)
+        missingStartXml.shouldHaveSize(0)
+    }
+
+    @Test
+    fun `ignores a problems report that was not rewritten after the build baseline`(@TempDir projectDir: File) {
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        val report = File(reportDir, "problems-report.html").apply { writeText("<html></html>") }
+        report.setLastModified(5_000L)
+        val recordDir = File(projectDir, "record").apply { mkdirs() }
+        File(recordDir, "problems-report-baseline.json").writeText(
+            """{"${report.canonicalPath.replace("\\", "\\\\")}":5000}""",
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val baseline = supportClass.getMethod("readProblemsReportBaseline", String::class.java)
+            .invoke(null, recordDir.absolutePath) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "problemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+            Map::class.java,
+        ).invoke(null, projectDir, 1_000L, baseline) as List<File>
+
+        reports.shouldHaveSize(0)
+    }
+
+    @Test
+    fun `reads compiler problems from the Gradle problems report`(@TempDir tempDir: File) {
+        val report = File(tempDir, "problems-report.html")
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"Compilation","displayName":"Compilation"},{"name":"Java","displayName":"Java"},{"name":"Cannot find symbol","displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol","contextualLabel":"cannot find symbol","solutions":["Fix the missing symbol"],"locations":[{"path":"src/main/java/com/example/Broken.java","line":2,"column":27}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val problems = supportClass.getMethod("readProblemsFromReport", File::class.java)
+            .invoke(null, report) as List<Map<String, Any?>>
+
+        problems shouldHaveSize 1
+        problems.single()["label"] shouldBe "Cannot find symbol"
+        problems.single()["details"] shouldBe "cannot find symbol"
+        problems.single()["severity"] shouldBe "error"
+        problems.single()["groupPath"] shouldBe listOf("Compilation", "Java")
+    }
+
+    @Test
+    fun `reads Kotlin compiler errors from the Gradle problems report`(@TempDir tempDir: File) {
+        val report = File(tempDir, "problems-report.html")
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[{"path":"src/main/kotlin/com/example/Broken.kt","line":2,"column":16},{"taskPath":":compileKotlin"}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val problems = supportClass.getMethod("readProblemsFromReport", File::class.java)
+            .invoke(null, report) as List<Map<String, Any?>>
+
+        problems shouldHaveSize 1
+        problems.single()["label"] shouldBe "Kotlin compiler: UNRESOLVED_REFERENCE"
+        problems.single()["details"] shouldBe "Unresolved reference 'missingSymbol'."
+        problems.single()["severity"] shouldBe "error"
+        problems.single()["groupPath"] shouldBe listOf("Kotlin", "Kotlin Compiler Error")
+        @Suppress("UNCHECKED_CAST")
+        val locations = problems.single()["originLocations"] as List<Map<String, Any?>>
+        locations shouldHaveSize 1
+        locations.single()["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
+        locations.single()["line"] shouldBe 2
+        locations.single()["column"] shouldBe 16
+    }
+
+    @Test
+    fun `skips problems report scan after the record is marked recovered`(@TempDir projectDir: File) {
+        val recordDir = File(projectDir, "record").apply { mkdirs() }
+        File(recordDir, "problems-report-recovered").writeText("1\n")
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText("<html></html>")
+
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "currentProblemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+            Map::class.java,
+            String::class.java,
+        ).invoke(null, projectDir, 1L, emptyMap<String, Long>(), recordDir.absolutePath) as List<File>
+
+        reports.shouldHaveSize(0)
+    }
+
+    @Test
+    fun `classifies MultipleFailuresError as an assertion failure`() {
+        val failureType = supportClass.getMethod("testFailureTypeFromException", String::class.java)
+            .invoke(null, "org.opentest4j.MultipleFailuresError")
+        failureType shouldBe "assertion"
+    }
+}

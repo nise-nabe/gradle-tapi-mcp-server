@@ -46,6 +46,22 @@ class McpBuildInitScriptProviderTest {
     }
 
     @Test
+    fun `configuration cache init script records test failures and problems without mcp-result`() {
+        val script = readResource("/mcp-build-recorder-configuration-cache.init.gradle")
+
+        script shouldContain "gradle-failures.json"
+        script shouldContain "\"TEST_FAIL\""
+        script shouldContain "\"PROBLEM\""
+        script shouldContain "readTestOutcomes"
+        script shouldContain "collectProblems"
+        script shouldContain "readProblemsFromReport"
+        script shouldContain "readProblemsReportBaseline"
+        script shouldContain "currentProblemsReportFiles"
+        script shouldContain "problems-report-recovered"
+        script shouldNotContain "addTestListener"
+    }
+
+    @Test
     fun `init scripts record cancellation-caused task failures as cancelled`() {
         listOf(
             "/mcp-build-recorder.init.gradle",

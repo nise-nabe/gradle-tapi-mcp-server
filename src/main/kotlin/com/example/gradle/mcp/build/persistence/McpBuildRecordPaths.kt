@@ -12,6 +12,9 @@ object McpBuildRecordPaths {
     private const val MAX_BUILD_ID_LENGTH = 128
 
     const val GRADLE_RESULT_FILE = "gradle-result.json"
+    const val GRADLE_FAILURES_FILE = "gradle-failures.json"
+    const val PROBLEMS_REPORT_BASELINE_FILE = "problems-report-baseline.json"
+    const val PROBLEMS_REPORT_RECOVERED_FILE = "problems-report-recovered"
     const val MCP_RESULT_FILE = "mcp-result.json"
     const val EVENTS_FILE = "events.ndjson"
     const val STDOUT_LOG = "stdout.log"

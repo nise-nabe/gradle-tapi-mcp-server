@@ -12,7 +12,8 @@ import java.time.Instant
  * | Artifact | Writer | Role |
  * |----------|--------|------|
  * | `gradle-result.json` | Gradle init script | Authoritative **status** while Gradle owns the build |
- * | `events.ndjson` | Gradle init script | Task/test progress during the build |
+ * | `events.ndjson` | Gradle init script | Task/test/problem progress during the build |
+ * | `gradle-failures.json` | Configuration-cache init script | Durable **testFailures** and **problems** when MCP never writes `mcp-result.json` |
  * | `mcp-result.json` | MCP `finalizeBuild` | Terminal **buildSummary**, failed tasks when MCP survives to the end |
  * | `stdout.log` / `stderr.log` | MCP `finalizeBuild` | Captured streams; empty on disk polls until MCP finalizes |
  *

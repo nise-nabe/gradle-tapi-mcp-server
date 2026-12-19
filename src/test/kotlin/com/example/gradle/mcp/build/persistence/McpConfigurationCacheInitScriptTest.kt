@@ -21,6 +21,9 @@ class McpConfigurationCacheInitScriptTest {
             .filter { it.contains("appendEvent(launcherContext().recordDirPath, event)") }
             .filterNot { it.contains("McpBuildRecorderSupport.") }
             .shouldBeEmpty()
+        script shouldContain "writeGradleFailures"
+        script shouldContain "recordTestOutcomes"
+        script shouldContain "recordProblems"
     }
 
     private fun readConfigurationCacheInitScript(): String =

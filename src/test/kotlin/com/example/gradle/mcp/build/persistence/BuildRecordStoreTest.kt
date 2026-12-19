@@ -2,6 +2,7 @@ package com.example.gradle.mcp.build.persistence
 
 import com.example.gradle.mcp.build.BuildKind
 import com.example.gradle.mcp.build.BuildProblemSnapshot
+import com.example.gradle.mcp.build.FailedTestSnapshot
 import com.example.gradle.mcp.build.ProgressEventTypes
 import com.example.gradle.mcp.build.TestRunSelection
 import com.example.gradle.mcp.build.BuildProgressTracker
@@ -58,6 +59,7 @@ class BuildRecordStoreTest {
         val gradleResult = store.readGradleResult(recordDir).shouldNotBeNull()
         gradleResult.status shouldBe "running"
         gradleResult.taskNames shouldBe listOf("build")
+        File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).isFile shouldBe true
     }
 
     @Test
@@ -121,6 +123,13 @@ class BuildRecordStoreTest {
         val events = store.readEvents(recordDir)
         events.size shouldBe 1
         events.single().eventType shouldBe ProgressEventTypes.START
+        val baseline = File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).readText()
+        File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText("<html></html>")
+        }
+        store.launcherArguments(projectDir, buildId, listOf(":app:test"))
+        File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).readText() shouldBe baseline
     }
 
     @Test
@@ -1281,6 +1290,833 @@ class BuildRecordStoreTest {
             problem["details"] shouldBe "cannot find symbol"
             problem["severity"] shouldBe "error"
             problem["contextualLabel"] shouldBe "Task :app:broken"
+        }
+    }
+
+    @Test
+    fun `loadStatus restores CC test failures and problems from task events and gradle-failures without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-task-events-without-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.GRADLE_FAILURES_FILE,
+            encodeMcpJson(
+                GradleBuildFailures(
+                    testFailures = listOf(
+                        FailedTestSnapshot(
+                            className = "com.example.FooTest",
+                            methodName = "bar",
+                            displayName = "com.example.FooTest.bar",
+                            failureMessage = "expected:<1> but was:<0>",
+                            exceptionType = "org.opentest4j.AssertionFailedError",
+                            failureType = "assertion",
+                        ),
+                    ),
+                    problems = listOf(
+                        BuildProblemSnapshot(
+                            label = "Compilation failed",
+                            details = "cannot find symbol",
+                            severity = "error",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        status["statusSource"] shouldBe "disk"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["methodName"] shouldBe "bar"
+        failure["message"] shouldBe "expected:<1> but was:<0>"
+        failure["failureType"] shouldBe "assertion"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "cannot find symbol"
+        }
+    }
+
+    @Test
+    fun `loadStatus restores CC TEST_FAIL and PROBLEM events without mcp-result`(@TempDir projectDir: File) {
+        val buildId = "cc-events-without-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:01:01Z","type":"TEST_FAIL","displayName":"com.example.FooTest.bar","outcome":"boom","className":"com.example.FooTest","methodName":"bar","failureMessage":"boom","exceptionType":"java.lang.AssertionError","failureType":"assertion"}
+            {"ts":"2026-06-14T10:01:02Z","type":"PROBLEM","displayName":":compileJava","label":"Compilation failed","details":"cannot find symbol","severity":"error"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["message"] shouldBe "boom"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "cannot find symbol"
+            problem["severity"] shouldBe "error"
+        }
+    }
+
+    @Test
+    fun `loadStatus merges mcp-result testFailures when configuration-cache events have only tasks`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-task-events-with-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tests",
+                tasks = listOf("test"),
+                testClasses = listOf("com.example.FooTest"),
+                status = "failed",
+                outcome = "FAILED",
+                error = "There were failing tests",
+            ).copy(
+                testFailures = listOf(
+                    FailedTestSnapshot(
+                        className = "com.example.FooTest",
+                        methodName = "bar",
+                        displayName = "com.example.FooTest.bar",
+                        failureMessage = "from mcp",
+                        exceptionType = "junit.framework.AssertionFailedError",
+                        failureType = "assertion",
+                    ),
+                ),
+                failedTestCount = 1,
+                failedTestNames = listOf("com.example.FooTest.bar"),
+                problems = listOf(
+                    BuildProblemSnapshot(
+                        label = "Compilation failed",
+                        details = "cannot find symbol",
+                        severity = "error",
+                    ),
+                ),
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["methodName"] shouldBe "bar"
+        failure["message"] shouldBe "from mcp"
+        failure["failureType"] shouldBe "assertion"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
+    }
+
+    @Test
+    fun `loadStatus keeps PROBLEM events when mcp-result is the terminal source`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "mcp-terminal-with-problem-events"
+        val recordDir = store.recordDirectory(projectDir, buildId).shouldNotBeNull()
+        recordDir.mkdirs()
+        val staleFinishedInstant = Instant.now().minusSeconds(120)
+        val preFinalizeEventTs = staleFinishedInstant.minusSeconds(30).toString()
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"$preFinalizeEventTs","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"$preFinalizeEventTs","type":"PROBLEM","displayName":":compileJava","label":"Cannot find symbol","details":"cannot find symbol","severity":"error"}
+            """.trimIndent() + "\n",
+        )
+        Files.setLastModifiedTime(
+            File(recordDir, McpBuildRecordPaths.EVENTS_FILE).toPath(),
+            FileTime.from(staleFinishedInstant.minusSeconds(30)),
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tasks",
+                tasks = listOf("compileJava"),
+                finishedAt = staleFinishedInstant.toString(),
+                status = "failed",
+                outcome = "FAILED",
+                error = "Compilation failed",
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
+        }
+    }
+
+    @Test
+    fun `loadStatus does not freeze problems report recovery while the build is still running`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-running-continue-compile"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava", "compileTestJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            """.trimIndent() + "\n",
+        )
+        val report = File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                <html><body>
+                <script type="application/json" id="diagnostics">
+                [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"}]
+                </script>
+                </body></html>
+                """.trimIndent(),
+            )
+            setLastModified(Instant.parse("2026-06-14T10:01:01Z").toEpochMilli())
+        }
+
+        val running = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        running["status"] shouldBe "running"
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe false
+
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"},{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:01:30Z").toEpochMilli())
+
+        val laterRunning = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        laterRunning["status"] shouldBe "running"
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe false
+
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileTestJava'.",
+                taskNames = listOf("compileJava", "compileTestJava"),
+            ),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val terminal = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        terminal["status"] shouldBe "failed"
+        (terminal["problems"] as List<*>).map { (it as Map<*, *>)["label"] } shouldBe
+            listOf("Cannot find symbol", "Incompatible types")
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe true
+    }
+
+    @Test
+    fun `loadStatus restores compile problems from a late problems report without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-late-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"Compilation","displayName":"Compilation"},{"name":"Java","displayName":"Java"},{"name":"Cannot find symbol","displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol","contextualLabel":"cannot find symbol","solutions":["Fix the missing symbol"],"locations":[{"path":"src/main/java/com/example/Broken.java","line":2,"column":27}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
+            problem["severity"] shouldBe "error"
+        }
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.GRADLE_FAILURES_FILE}").isFile shouldBe true
+    }
+
+    @Test
+    fun `loadStatus restores Kotlin compiler problems from a late problems report without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-late-kotlin-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Execution failed for task ':compileKotlin'."}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[{"path":"src/main/kotlin/com/example/Broken.kt","line":2,"column":16}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Kotlin compiler: UNRESOLVED_REFERENCE"
+            problem["details"] shouldBe "Unresolved reference 'missingSymbol'."
+            problem["severity"] shouldBe "error"
+            val location = ((problem["originLocations"] as List<*>).single() as Map<*, *>)
+            location["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
+            location["line"] shouldBe 2
+            location["column"] shouldBe 16
+        }
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.GRADLE_FAILURES_FILE}").isFile shouldBe true
+    }
+
+    @Test
+    fun `loadStatus merges Kotlin report locations onto a compiler-message snapshot`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-kotlin-compiler-message-then-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Execution failed for task ':compileKotlin'."}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.GRADLE_FAILURES_FILE,
+            encodeMcpJson(
+                GradleBuildFailures(
+                    problems = listOf(
+                        BuildProblemSnapshot(
+                            label = "Compilation error",
+                            details = "Unresolved reference 'missingSymbol'.",
+                            severity = "error",
+                            contextualLabel = "Unresolved reference 'missingSymbol'.",
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[{"path":"src/main/kotlin/com/example/Broken.kt","line":2,"column":16}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        val located = (status["problems"] as List<*>).map { it as Map<*, *> }
+            .first { it["label"] == "Kotlin compiler: UNRESOLVED_REFERENCE" }
+        located["details"] shouldBe "Unresolved reference 'missingSymbol'."
+        val location = ((located["originLocations"] as List<*>).single() as Map<*, *>)
+        location["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
+        location["line"] shouldBe 2
+        location["column"] shouldBe 16
+    }
+
+    @Test
+    fun `loadStatus does not restore a later report rewrite onto a stale gradle running record`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-stale-running-later-rewrite"
+        val staleFinishedInstant = Instant.parse("2026-06-14T10:02:00Z")
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            """.trimIndent() + "\n",
+        )
+        Files.setLastModifiedTime(
+            File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.EVENTS_FILE}").toPath(),
+            FileTime.from(staleFinishedInstant.minusSeconds(30)),
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tasks",
+                tasks = listOf("compileJava"),
+                finishedAt = staleFinishedInstant.toString(),
+                status = "failed",
+                outcome = "FAILED",
+                error = "Gradle connection closed",
+            ),
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+    }
+
+    @Test
+    fun `loadStatus does not restore a non-MCP report rewrite inside the previous two-second window`(
+        @TempDir projectDir: File,
+    ) {
+        val olderId = "cc-older-one-second-rewrite"
+        store.writeGradleResultToDisk(
+            projectDir,
+            olderId,
+            gradleBuildResult(
+                buildId = olderId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            olderId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, olderId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
+    }
+
+    @Test
+    fun `loadStatus does not restore a later non-MCP report rewrite onto an unread older compile failure`(
+        @TempDir projectDir: File,
+    ) {
+        val olderId = "cc-older-nonmcp-rewrite"
+        store.writeGradleResultToDisk(
+            projectDir,
+            olderId,
+            gradleBuildResult(
+                buildId = olderId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            olderId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:03Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, olderId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
+    }
+
+    @Test
+    fun `loadStatus does not freeze a later build report onto an unread older compile failure`(
+        @TempDir projectDir: File,
+    ) {
+        val olderId = "cc-older-java-compile"
+        val laterId = "cc-later-java-compile"
+        store.writeGradleResultToDisk(
+            projectDir,
+            olderId,
+            gradleBuildResult(
+                buildId = olderId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            olderId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeGradleResultToDisk(
+            projectDir,
+            laterId,
+            gradleBuildResult(
+                buildId = laterId,
+                status = "failed",
+                startedAt = "2026-06-14T10:02:01Z",
+                finishedAt = "2026-06-14T10:02:02Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:03Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, olderId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
+    }
+
+    @Test
+    fun `loadStatus keeps recovered compile problems after a later report rewrite`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-persist-recovered-problems"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val report = File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                <html><body>
+                <script type="application/json" id="diagnostics">
+                [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"}]
+                </script>
+                </body></html>
+                """.trimIndent(),
+            )
+            setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+        }
+
+        val first = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        (first["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+        }
+
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:02:03Z").toEpochMilli())
+
+        val second = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        (second["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
+        }
+    }
+
+    @Test
+    fun `loadStatus ignores problems-report warnings and keeps the compile failure`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-warning-only-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Compilation error. See log for more details"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"deprecation","displayName":"Method usage"}],"severity":"WARNING","problemDetails":"This is scheduled to be removed in Gradle 11."}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "Compilation error. See log for more details"
+            problem["severity"] shouldBe "error"
         }
     }
 

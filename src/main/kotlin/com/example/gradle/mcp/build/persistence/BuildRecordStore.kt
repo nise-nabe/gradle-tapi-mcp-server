@@ -2,9 +2,11 @@ package com.example.gradle.mcp.build.persistence
 
 import com.example.gradle.mcp.build.BuildListEntry
 import com.example.gradle.mcp.build.BuildOutputParser
+import com.example.gradle.mcp.build.BuildProblemSnapshot
 import com.example.gradle.mcp.build.BuildProgressSnapshot
 import com.example.gradle.mcp.build.BuildProgressTracker
 import com.example.gradle.mcp.build.BuildFailureClassifier
+import com.example.gradle.mcp.build.ProblemLocationSnapshot
 import com.example.gradle.mcp.build.ProgressEventTypes
 import com.example.gradle.mcp.build.CapturedStreamSnapshot
 import com.example.gradle.mcp.build.TestProgressDetailsExtractor
@@ -68,7 +70,9 @@ class BuildRecordStore(
         )
         val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDirectory)
         writeAtomically(metadataFile, encodeMcpJson(metadata))
-        writeInitialGradleRunningState(recordDir, buildId, taskNames)
+        if (writeInitialGradleRunningState(recordDir, buildId, taskNames)) {
+            GradleProblemsReportReader.writeBaseline(projectDirectory, recordDir)
+        }
         return metadataFile
     }
 
@@ -298,15 +302,57 @@ class BuildRecordStore(
         if (gradleResult == null && mcpResult == null) {
             return null
         }
-        return PersistedBuildArtifacts(
+        val events = readEvents(recordDir)
+        val artifacts = PersistedBuildArtifacts(
             recordDir = recordDir,
             gradleResult = gradleResult,
+            gradleFailures = readGradleFailures(recordDir),
             mcpResult = mcpResult,
             stdout = readLogFile(recordDir, McpBuildRecordPaths.STDOUT_LOG, mcpResult?.stdoutTotalChars),
             stderr = readLogFile(recordDir, McpBuildRecordPaths.STDERR_LOG, mcpResult?.stderrTotalChars),
-            events = readEvents(recordDir),
+            events = events,
             eventsLastModified = eventsFileLastModified(recordDir),
         )
+        return persistRecoveredProblems(artifacts)
+    }
+
+    private fun persistRecoveredProblems(artifacts: PersistedBuildArtifacts): PersistedBuildArtifacts {
+        val resolved = BuildPersistenceContract.resolve(
+            artifacts.gradleResult,
+            artifacts.mcpResult,
+            artifacts.events,
+            artifacts.eventsLastModified,
+            artifacts.stdout.text,
+            artifacts.stderr.text,
+        )
+        if (GradleProblemsReportReader.reportAlreadyRecovered(artifacts.recordDir)) {
+            return artifacts
+        }
+        // A --continue build can fail one compile task while later tasks still run.
+        // Freeze the shared report only after the build is terminal so a later
+        // rewrite can still be recovered on the final disk read.
+        if (resolved.status == BuildProgressTracker.STATUS_RUNNING) {
+            return artifacts
+        }
+        val recovered = GradleProblemsReportReader.problemsForFailedCompile(
+            artifacts,
+            resolved.status,
+            resolved.status == BuildProgressTracker.STATUS_RUNNING,
+        )
+        if (recovered.isEmpty()) {
+            return artifacts
+        }
+        val existing = artifacts.gradleFailures ?: GradleBuildFailures()
+        val mergedProblems = ProblemsSerializer.mergedDistinct(existing.problems, recovered)
+        val updated = existing.copy(problems = mergedProblems)
+        if (mergedProblems != existing.problems) {
+            writeAtomically(
+                File(artifacts.recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
+                encodeMcpJson(updated),
+            )
+        }
+        GradleProblemsReportReader.markReportRecovered(artifacts.recordDir)
+        return artifacts.copy(gradleFailures = updated)
     }
 
     internal fun readGradleResult(recordDir: File): GradleBuildResult? =
@@ -316,6 +362,10 @@ class BuildRecordStore(
     internal fun readMcpResult(recordDir: File): McpBuildResult? =
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.MCP_RESULT_FILE)
             ?.let { readJsonFile<McpBuildResult>(it) }
+
+    internal fun readGradleFailures(recordDir: File): GradleBuildFailures? =
+        McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE)
+            ?.let { readJsonFile<GradleBuildFailures>(it) }
 
     internal fun readEvents(recordDir: File): List<DiskBuildEvent> {
         val file = McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.EVENTS_FILE)
@@ -514,8 +564,42 @@ class BuildRecordStore(
             displayName = displayName,
             outcome = map["outcome"] as? String,
             testDetails = TestProgressDetailsExtractor.fromDiskMap(eventType, map),
+            problem = problemFromDiskMap(eventType, map),
         )
     }
+
+    private fun problemFromDiskMap(eventType: String, map: Map<String, Any?>): BuildProblemSnapshot? {
+        if (eventType != ProgressEventTypes.PROBLEM) {
+            return null
+        }
+        val label = (map["label"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        return BuildProblemSnapshot(
+            label = label,
+            groupPath = stringList(map["groupPath"]),
+            details = (map["details"] as? String)?.takeIf { it.isNotBlank() },
+            severity = (map["severity"] as? String)?.takeIf { it.isNotBlank() },
+            solutions = stringList(map["solutions"]),
+            contextualLabel = (map["contextualLabel"] as? String)?.takeIf { it.isNotBlank() },
+            originLocations = locationList(map["originLocations"]),
+            contextualLocations = locationList(map["contextualLocations"]),
+        )
+    }
+
+    private fun stringList(value: Any?): List<String> =
+        (value as? List<*>)?.mapNotNull { item -> (item as? String)?.takeIf { it.isNotBlank() } }.orEmpty()
+
+    private fun locationList(value: Any?): List<ProblemLocationSnapshot> =
+        (value as? List<*>)?.mapNotNull { item ->
+            val location = item as? Map<*, *> ?: return@mapNotNull null
+            val path = (location["path"] as? String)?.takeIf { it.isNotBlank() }
+            val line = (location["line"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val column = (location["column"] as? Number)?.toInt()?.takeIf { it > 0 }
+            if (path == null && line == null) {
+                null
+            } else {
+                ProblemLocationSnapshot(path = path, line = line, column = column)
+            }
+        }.orEmpty()
 
     private inline fun <reified T> readJsonFile(file: File): T? =
         cachedFileValue(file) { target ->
@@ -542,7 +626,7 @@ class BuildRecordStore(
         recordDir: File,
         buildId: String,
         taskNames: List<String>,
-    ) {
+    ): Boolean {
         // Retry paths (e.g. the TestLauncher → BuildLauncher fallback in
         // BuildExecutionManager.runTestsViaBuildLauncher) prepare launcher
         // metadata a second time for the same buildId. Once gradle-result.json
@@ -551,7 +635,7 @@ class BuildRecordStore(
         // for a plain "running" result a rewrite would reset startedAt and
         // append a duplicate START event to events.ndjson.
         if (McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_RESULT_FILE) != null) {
-            return
+            return false
         }
         recordDir.mkdirs()
         val result = GradleBuildResult(
@@ -574,6 +658,7 @@ class BuildRecordStore(
                 "displayName" to displayName,
             ),
         )
+        return true
     }
 
     private fun appendEvent(recordDir: File, event: Map<String, String>) {
