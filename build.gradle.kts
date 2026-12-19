@@ -51,6 +51,8 @@ testing {
             dependencies {
                 implementation(platform(libs.kotest.bom))
                 implementation(libs.kotest.assertions.core)
+                implementation(libs.groovy)
+                implementation(libs.groovy.json)
             }
         }
     }
