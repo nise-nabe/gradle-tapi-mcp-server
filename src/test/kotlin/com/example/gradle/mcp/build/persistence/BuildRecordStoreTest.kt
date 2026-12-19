@@ -1695,6 +1695,55 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus does not restore a later non-MCP report rewrite onto an unread older compile failure`(
+        @TempDir projectDir: File,
+    ) {
+        val olderId = "cc-older-nonmcp-rewrite"
+        store.writeGradleResultToDisk(
+            projectDir,
+            olderId,
+            gradleBuildResult(
+                buildId = olderId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            olderId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:03Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, olderId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
+    }
+
+    @Test
     fun `loadStatus does not freeze a later build report onto an unread older compile failure`(
         @TempDir projectDir: File,
     ) {

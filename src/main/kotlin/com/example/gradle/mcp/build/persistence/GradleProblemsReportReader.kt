@@ -22,6 +22,7 @@ internal object GradleProblemsReportReader {
             """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
         )
     private val skippedDirectoryNames = setOf(".gradle", ".git", "node_modules", ".idea")
+    private const val REPORT_FINISH_SKEW_MS = 2_000L
 
     fun problemsForFailedCompile(
         artifacts: PersistedBuildArtifacts,
@@ -209,13 +210,10 @@ internal object GradleProblemsReportReader {
         if (!report.isFile || report.lastModified() < startedAtMillis) {
             return false
         }
-        if (recordDir != null && laterBuildStartedBefore(recordDir, startedAtMillis, report.lastModified())) {
+        if (finishedAtMillis != null && report.lastModified() > finishedAtMillis + REPORT_FINISH_SKEW_MS) {
             return false
         }
-        if (recordDir == null &&
-            finishedAtMillis != null &&
-            report.lastModified() > finishedAtMillis
-        ) {
+        if (recordDir != null && laterBuildStartedBefore(recordDir, startedAtMillis, report.lastModified())) {
             return false
         }
         val previous = baseline[report.canonicalPath] ?: return true

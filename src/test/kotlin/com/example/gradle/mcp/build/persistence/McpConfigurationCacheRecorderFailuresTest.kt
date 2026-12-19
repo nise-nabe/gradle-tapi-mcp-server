@@ -185,6 +185,25 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `skips problems report scan after the record is marked recovered`(@TempDir projectDir: File) {
+        val recordDir = File(projectDir, "record").apply { mkdirs() }
+        File(recordDir, "problems-report-recovered").writeText("1\n")
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText("<html></html>")
+
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "currentProblemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+            Map::class.java,
+            String::class.java,
+        ).invoke(null, projectDir, 1L, emptyMap<String, Long>(), recordDir.absolutePath) as List<File>
+
+        reports.shouldHaveSize(0)
+    }
+
+    @Test
     fun `classifies MultipleFailuresError as an assertion failure`() {
         val failureType = supportClass.getMethod("testFailureTypeFromException", String::class.java)
             .invoke(null, "org.opentest4j.MultipleFailuresError")

@@ -56,6 +56,8 @@ class McpBuildInitScriptProviderTest {
         script shouldContain "collectProblems"
         script shouldContain "readProblemsFromReport"
         script shouldContain "readProblemsReportBaseline"
+        script shouldContain "currentProblemsReportFiles"
+        script shouldContain "problems-report-recovered"
         script shouldNotContain "addTestListener"
     }
 

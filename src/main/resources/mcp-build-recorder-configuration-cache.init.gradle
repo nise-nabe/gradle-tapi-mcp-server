@@ -602,6 +602,29 @@ class McpBuildRecorderSupport {
         return found
     }
 
+    static void markProblemsReportRecovered(String dirPath) {
+        if (dirPath == null) {
+            return
+        }
+        new File(dirPath, "problems-report-recovered").text = "1\n"
+    }
+
+    static boolean problemsReportRecovered(String dirPath) {
+        return dirPath != null && new File(dirPath, "problems-report-recovered").isFile()
+    }
+
+    static List<File> currentProblemsReportFiles(
+        File projectDirectory,
+        Long notBeforeMillis,
+        Map baseline,
+        String recordDirPath
+    ) {
+        if (problemsReportRecovered(recordDirPath)) {
+            return []
+        }
+        return problemsReportFiles(projectDirectory, notBeforeMillis, baseline)
+    }
+
     static boolean isCurrentBuildReport(File report, Long notBeforeMillis, Map baseline) {
         if (!isFreshFile(report, notBeforeMillis)) {
             return false
@@ -879,11 +902,19 @@ abstract class McpConfigurationCacheRecorderService
         def startedAt = McpBuildRecorderSupport.startedAtMillis(context.recordDirPath)
         def baseline = McpBuildRecorderSupport.readProblemsReportBaseline(context.recordDirPath)
         def problems = []
-        McpBuildRecorderSupport.problemsReportFiles(projectDirectory(), startedAt, baseline).each { report ->
+        McpBuildRecorderSupport.currentProblemsReportFiles(
+            projectDirectory(),
+            startedAt,
+            baseline,
+            context.recordDirPath,
+        ).each { report ->
             problems.addAll(McpBuildRecorderSupport.readProblemsFromReport(report))
         }
         problems.each { problem ->
             this.recordProblem(problem, problem.contextualLabel ?: problem.label)
+        }
+        if (!problems.isEmpty()) {
+            McpBuildRecorderSupport.markProblemsReportRecovered(context.recordDirPath)
         }
     }
 
@@ -1054,16 +1085,21 @@ abstract class McpBuildFinalizeFlowAction implements FlowAction<McpBuildFinalize
             def startedAt = McpBuildRecorderSupport.startedAtMillis(context.recordDirPath)
             def existing = McpBuildRecorderSupport.readGradleFailures(context.recordDirPath)
             def problems = existing.problems ?: []
-            def testFailures = existing.testFailures ?: []
             def baseline = McpBuildRecorderSupport.readProblemsReportBaseline(context.recordDirPath)
-            McpBuildRecorderSupport.problemsReportFiles(
+            def reportProblems = []
+            McpBuildRecorderSupport.currentProblemsReportFiles(
                 McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
                 startedAt,
                 baseline,
+                context.recordDirPath,
             ).each { report ->
-                problems = problems + McpBuildRecorderSupport.readProblemsFromReport(report)
+                reportProblems = reportProblems + McpBuildRecorderSupport.readProblemsFromReport(report)
             }
+            problems = problems + reportProblems
             McpBuildRecorderSupport.mergeProblemsIntoSnapshot(context.recordDirPath, problems)
+            if (!reportProblems.isEmpty()) {
+                McpBuildRecorderSupport.markProblemsReportRecovered(context.recordDirPath)
+            }
         }
         McpBuildRecorderSupport.releaseAppendEventLock(context.recordDirPath)
     }
