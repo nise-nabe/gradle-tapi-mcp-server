@@ -123,6 +123,13 @@ class BuildRecordStoreTest {
         val events = store.readEvents(recordDir)
         events.size shouldBe 1
         events.single().eventType shouldBe ProgressEventTypes.START
+        val baseline = File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).readText()
+        File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText("<html></html>")
+        }
+        store.launcherArguments(projectDir, buildId, listOf(":app:test"))
+        File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).readText() shouldBe baseline
     }
 
     @Test
@@ -1595,7 +1602,7 @@ class BuildRecordStoreTest {
                 taskNames = listOf("compileJava", "compileTestJava"),
             ),
         )
-        report.setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        report.setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
 
         val terminal = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()
@@ -1642,7 +1649,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
-        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()
@@ -1692,7 +1699,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
-        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()
@@ -1763,7 +1770,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
-        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()
@@ -1775,6 +1782,117 @@ class BuildRecordStoreTest {
         location["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
         location["line"] shouldBe 2
         location["column"] shouldBe 16
+    }
+
+    @Test
+    fun `loadStatus does not restore a later report rewrite onto a stale gradle running record`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-stale-running-later-rewrite"
+        val staleFinishedInstant = Instant.parse("2026-06-14T10:02:00Z")
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            """.trimIndent() + "\n",
+        )
+        Files.setLastModifiedTime(
+            File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.EVENTS_FILE}").toPath(),
+            FileTime.from(staleFinishedInstant.minusSeconds(30)),
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tasks",
+                tasks = listOf("compileJava"),
+                finishedAt = staleFinishedInstant.toString(),
+                status = "failed",
+                outcome = "FAILED",
+                error = "Gradle connection closed",
+            ),
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+    }
+
+    @Test
+    fun `loadStatus does not restore a non-MCP report rewrite inside the previous two-second window`(
+        @TempDir projectDir: File,
+    ) {
+        val olderId = "cc-older-one-second-rewrite"
+        store.writeGradleResultToDisk(
+            projectDir,
+            olderId,
+            gradleBuildResult(
+                buildId = olderId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            olderId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, olderId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).none { problem ->
+            (problem as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+        }
     }
 
     @Test
@@ -1925,7 +2043,7 @@ class BuildRecordStoreTest {
                 </body></html>
                 """.trimIndent(),
             )
-            setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+            setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
         }
 
         val first = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
@@ -1989,7 +2107,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
-        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
 
         val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()

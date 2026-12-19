@@ -70,8 +70,9 @@ class BuildRecordStore(
         )
         val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDirectory)
         writeAtomically(metadataFile, encodeMcpJson(metadata))
-        writeInitialGradleRunningState(recordDir, buildId, taskNames)
-        GradleProblemsReportReader.writeBaseline(projectDirectory, recordDir)
+        if (writeInitialGradleRunningState(recordDir, buildId, taskNames)) {
+            GradleProblemsReportReader.writeBaseline(projectDirectory, recordDir)
+        }
         return metadataFile
     }
 
@@ -625,7 +626,7 @@ class BuildRecordStore(
         recordDir: File,
         buildId: String,
         taskNames: List<String>,
-    ) {
+    ): Boolean {
         // Retry paths (e.g. the TestLauncher → BuildLauncher fallback in
         // BuildExecutionManager.runTestsViaBuildLauncher) prepare launcher
         // metadata a second time for the same buildId. Once gradle-result.json
@@ -634,7 +635,7 @@ class BuildRecordStore(
         // for a plain "running" result a rewrite would reset startedAt and
         // append a duplicate START event to events.ndjson.
         if (McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_RESULT_FILE) != null) {
-            return
+            return false
         }
         recordDir.mkdirs()
         val result = GradleBuildResult(
@@ -657,6 +658,7 @@ class BuildRecordStore(
                 "displayName" to displayName,
             ),
         )
+        return true
     }
 
     private fun appendEvent(recordDir: File, event: Map<String, String>) {

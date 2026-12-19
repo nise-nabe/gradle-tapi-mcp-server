@@ -22,7 +22,7 @@ internal object GradleProblemsReportReader {
             """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
         )
     private val skippedDirectoryNames = setOf(".gradle", ".git", "node_modules", ".idea")
-    private const val REPORT_FINISH_SKEW_MS = 2_000L
+    private const val REPORT_FINISH_SKEW_MS = 500L
 
     fun problemsForFailedCompile(
         artifacts: PersistedBuildArtifacts,
@@ -40,7 +40,11 @@ internal object GradleProblemsReportReader {
         }
         val projectDirectory = projectDirectory(artifacts.recordDir) ?: return emptyList()
         val startedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.startedAt) ?: return emptyList()
-        val finishedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.finishedAt)
+        val finishedAtMillis = parseStartedAtMillis(
+            artifacts.gradleResult?.finishedAt
+                ?: artifacts.mcpResult?.finishedAt
+                ?: artifacts.events.lastOrNull { it.eventType == "BUILD_FINISHED" }?.timestamp,
+        )
         val baseline = readBaseline(artifacts.recordDir)
         return reportFiles(
             projectDirectory,
