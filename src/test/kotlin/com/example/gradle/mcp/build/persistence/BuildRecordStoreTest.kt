@@ -1524,6 +1524,89 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus does not freeze problems report recovery while the build is still running`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-running-continue-compile"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava", "compileTestJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            """.trimIndent() + "\n",
+        )
+        val report = File(projectDir, "build/reports/problems/problems-report.html").apply {
+            parentFile.mkdirs()
+            writeText(
+                """
+                <html><body>
+                <script type="application/json" id="diagnostics">
+                [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"}]
+                </script>
+                </body></html>
+                """.trimIndent(),
+            )
+            setLastModified(Instant.parse("2026-06-14T10:01:01Z").toEpochMilli())
+        }
+
+        val running = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        running["status"] shouldBe "running"
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe false
+
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol"},{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:01:30Z").toEpochMilli())
+
+        val laterRunning = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        laterRunning["status"] shouldBe "running"
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe false
+
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileTestJava'.",
+                taskNames = listOf("compileJava", "compileTestJava"),
+            ),
+        )
+        report.setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val terminal = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+        terminal["status"] shouldBe "failed"
+        (terminal["problems"] as List<*>).map { (it as Map<*, *>)["label"] } shouldBe
+            listOf("Cannot find symbol", "Incompatible types")
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE}")
+            .isFile shouldBe true
+    }
+
+    @Test
     fun `loadStatus restores compile problems from a late problems report without mcp-result`(
         @TempDir projectDir: File,
     ) {

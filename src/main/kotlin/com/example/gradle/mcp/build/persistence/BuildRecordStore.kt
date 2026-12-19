@@ -327,6 +327,12 @@ class BuildRecordStore(
         if (GradleProblemsReportReader.reportAlreadyRecovered(artifacts.recordDir)) {
             return artifacts
         }
+        // A --continue build can fail one compile task while later tasks still run.
+        // Freeze the shared report only after the build is terminal so a later
+        // rewrite can still be recovered on the final disk read.
+        if (resolved.status == BuildProgressTracker.STATUS_RUNNING) {
+            return artifacts
+        }
         val recovered = GradleProblemsReportReader.problemsForFailedCompile(
             artifacts,
             resolved.status,
