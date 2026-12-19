@@ -129,7 +129,11 @@ class McpBuildRecorderSupport {
     }
 
     static boolean isCancellationMessage(String message) {
-        message?.toLowerCase()?.startsWith("build cancelled") ?: false
+        if (message == null) {
+            return false
+        }
+        def prefix = "Build cancelled"
+        return message.regionMatches(true, 0, prefix, 0, prefix.length())
     }
 
     /**

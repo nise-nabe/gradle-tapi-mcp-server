@@ -5,6 +5,7 @@ import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.TestInstance
+import java.util.Locale
 import java.util.concurrent.CancellationException
 
 /**
@@ -89,6 +90,30 @@ class McpBuildRecorderCancellationTest {
             recorder.classify(buildCancelled) shouldBe "cancelled"
 
             recorder.terminalStatus(hasFailure = false, failure = null) shouldBe "succeeded"
+        }
+    }
+
+    @Test
+    fun `cancellation prefix matching stays cancelled under a Turkish default locale`() {
+        val previous = Locale.getDefault()
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"))
+            forEachRecorder { recorder ->
+                recorder.terminalStatusFromFailure(
+                    "java.lang.RuntimeException",
+                    "BUILD CANCELLED by user",
+                ) shouldBe "cancelled"
+                recorder.terminalStatusFromFailure(
+                    "org.gradle.api.tasks.TaskExecutionException",
+                    "Build cancelled while executing task ':test'",
+                ) shouldBe "cancelled"
+                recorder.terminalStatusFromFailure(
+                    "java.lang.RuntimeException",
+                    "Please cancel the download before retrying",
+                ) shouldBe "failed"
+            }
+        } finally {
+            Locale.setDefault(previous)
         }
     }
 
