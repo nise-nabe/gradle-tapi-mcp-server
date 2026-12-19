@@ -290,7 +290,7 @@ class BuildStatusMergerTest {
                 runningTaskCount = 2,
                 completedTasks = emptyList(),
                 runningTasks = listOf(":app:processResources", ":app:compileJava"),
-                totalEventCount = 3,
+                totalEventCount = 8,
                 currentOperation = ":app:compileJava",
             ),
         )
@@ -302,6 +302,171 @@ class BuildStatusMergerTest {
         merged.progress?.runningTaskCount shouldBe 1
         merged.progress?.completedTasks shouldBe listOf(":app:processResources")
         merged.progress?.completedTaskCount shouldBe 1
+    }
+
+    @Test
+    fun `merge keeps a retried test that is running after a recorded failure`() {
+        val retrying = "com.example.FlakyTest.failsThenPasses"
+        val memory = BuildStatusView.fromRecord(runningRecord("running-merge")).copy(
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 1,
+                runningTasks = listOf(retrying),
+                failedTaskCount = 1,
+                failedTasks = listOf(retrying),
+                totalEventCount = 3,
+                currentOperation = retrying,
+            ),
+            progressAvailable = true,
+        )
+        val disk = diskView(
+            buildId = "running-merge",
+            status = BuildProgressTracker.STATUS_RUNNING,
+            stdout = CapturedStreamSnapshot(text = "", totalChars = 0),
+            buildSummary = null,
+            recordDirectory = "/tmp/record",
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 1,
+                runningTasks = listOf(retrying),
+                failedTaskCount = 1,
+                failedTasks = listOf(retrying),
+                totalEventCount = 3,
+                currentOperation = retrying,
+            ),
+        )
+
+        val merged = BuildStatusMerger.merge(memory, disk)
+
+        merged.progress?.runningTasks shouldBe listOf(retrying)
+        merged.progress?.runningTaskCount shouldBe 1
+        merged.progress?.failedTasks shouldBe listOf(retrying)
+    }
+
+    @Test
+    fun `merge does not union a finished test back under a disk test key`() {
+        val memoryKey = "failsThenPasses()(com.example.FlakyTest)"
+        val diskKey = "com.example.FlakyTest.failsThenPasses()"
+        val memory = BuildStatusView.fromRecord(runningRecord("running-merge")).copy(
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                completedTaskCount = 1,
+                runningTaskCount = 1,
+                completedTasks = listOf(memoryKey),
+                runningTasks = listOf(":test"),
+                totalEventCount = 4,
+            ),
+            progressAvailable = true,
+        )
+        val disk = diskView(
+            buildId = "running-merge",
+            status = BuildProgressTracker.STATUS_RUNNING,
+            stdout = CapturedStreamSnapshot(text = "", totalChars = 0),
+            buildSummary = null,
+            recordDirectory = "/tmp/record",
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 2,
+                runningTasks = listOf(":test", diskKey),
+                totalEventCount = 8,
+            ),
+        )
+
+        val merged = BuildStatusMerger.merge(memory, disk)
+
+        merged.progress?.runningTasks shouldBe listOf(":test")
+        merged.progress?.runningTaskCount shouldBe 1
+        merged.progress?.completedTasks shouldBe listOf(memoryKey)
+    }
+
+    @Test
+    fun `merge keeps a memory retry when disk still records only the failure`() {
+        val retrying = "com.example.FlakyTest.failsThenPasses"
+        val memory = BuildStatusView.fromRecord(runningRecord("running-merge")).copy(
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 1,
+                runningTasks = listOf(retrying),
+                failedTaskCount = 1,
+                failedTasks = listOf(retrying),
+                totalEventCount = 4,
+                currentOperation = retrying,
+            ),
+            progressAvailable = true,
+        )
+        val disk = diskView(
+            buildId = "running-merge",
+            status = BuildProgressTracker.STATUS_RUNNING,
+            stdout = CapturedStreamSnapshot(text = "", totalChars = 0),
+            buildSummary = null,
+            recordDirectory = "/tmp/record",
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 0,
+                runningTasks = emptyList(),
+                failedTaskCount = 1,
+                failedTasks = listOf(retrying),
+                totalEventCount = 7,
+                currentOperation = retrying,
+            ),
+        )
+
+        val merged = BuildStatusMerger.merge(memory, disk)
+
+        merged.progress?.runningTasks shouldBe listOf(retrying)
+        merged.progress?.runningTaskCount shouldBe 1
+    }
+
+    @Test
+    fun `merge does not resurrect a cancelled task from a stale disk running list`() {
+        val memory = BuildStatusView.fromRecord(runningRecord("running-merge")).copy(
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 3,
+                runningTasks = listOf(":app:compileJava", ":app:compileTestJava", ":app:classes"),
+                totalEventCount = 6,
+                recentEvents = listOf(
+                    ProgressEventSnapshot(
+                        timestamp = "2026-06-14T10:00:30Z",
+                        eventType = "TASK_START",
+                        displayName = "Task :app:processResources",
+                    ),
+                    ProgressEventSnapshot(
+                        timestamp = "2026-06-14T10:00:40Z",
+                        eventType = "TASK_CANCEL",
+                        displayName = "Task :app:processResources",
+                    ),
+                ),
+            ),
+            progressAvailable = true,
+        )
+        val disk = diskView(
+            buildId = "running-merge",
+            status = BuildProgressTracker.STATUS_RUNNING,
+            stdout = CapturedStreamSnapshot(text = "", totalChars = 0),
+            buildSummary = null,
+            recordDirectory = "/tmp/record",
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                runningTaskCount = 4,
+                runningTasks = listOf(
+                    ":app:compileJava",
+                    ":app:compileTestJava",
+                    ":app:classes",
+                    ":app:processResources",
+                ),
+                totalEventCount = 9,
+            ),
+        )
+
+        val merged = BuildStatusMerger.merge(memory, disk)
+
+        merged.progress?.runningTasks shouldBe listOf(
+            ":app:compileJava",
+            ":app:compileTestJava",
+            ":app:classes",
+        )
+        merged.progress?.runningTaskCount shouldBe 3
     }
 
     @Test

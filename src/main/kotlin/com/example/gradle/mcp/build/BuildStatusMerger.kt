@@ -76,19 +76,18 @@ internal object BuildStatusMerger {
             disk == null -> memory
             else -> {
                 val mergedRecentEvents = mergeRecentEvents(memory.recentEvents, disk.recentEvents)
-                val mergedRunningTasks = mergeRunningTasks(memory, disk)
                 memory.copy(
                     status = BuildProgressTracker.STATUS_RUNNING,
                     currentOperation = disk.currentOperation
                         ?: memory.currentOperation
                         ?: mergedRecentEvents.lastOrNull()?.displayName,
                     completedTaskCount = maxOf(memory.completedTaskCount, disk.completedTaskCount),
-                    runningTaskCount = mergedRunningTasks.size,
+                    runningTaskCount = memory.runningTasks.size,
                     failedTaskCount = memory.failedTaskCount,
                     failedGradleTaskCount = memory.failedGradleTaskCount,
                     failedTestCount = memory.failedTestCount,
                     completedTasks = pickRicherTaskList(memory.completedTasks, disk.completedTasks),
-                    runningTasks = mergedRunningTasks,
+                    runningTasks = memory.runningTasks,
                     failedTasks = memory.failedTasks,
                     failedGradleTasks = memory.failedGradleTasks,
                     failedTestNames = memory.failedTestNames,
@@ -125,32 +124,6 @@ internal object BuildStatusMerger {
             .distinctBy { "${it.timestamp}|${it.eventType}|${it.displayName}" }
             .sortedBy { it.timestamp }
             .takeLast(ProgressResponseOptions.MAX_RECENT_EVENTS_IN_RESPONSE)
-
-    /**
-     * Running lists shrink as tasks finish, so the longer list is not the live one.
-     * Memory is authoritative while the build is running; drop any task that either
-     * snapshot already recorded as completed or failed.
-     */
-    private fun mergeRunningTasks(
-        memory: BuildProgressSnapshot,
-        disk: BuildProgressSnapshot,
-    ): List<String> {
-        val finished = finishedTaskKeys(memory, disk)
-        return memory.runningTasks.filterNot { it in finished }
-    }
-
-    private fun finishedTaskKeys(
-        memory: BuildProgressSnapshot,
-        disk: BuildProgressSnapshot,
-    ): Set<String> =
-        buildSet {
-            addAll(memory.completedTasks)
-            addAll(disk.completedTasks)
-            addAll(memory.failedTasks)
-            addAll(disk.failedTasks)
-            addAll(memory.failedGradleTasks)
-            addAll(disk.failedGradleTasks)
-        }
 
     private fun pickRicherTaskList(memory: List<String>, disk: List<String>): List<String> =
         if (disk.size > memory.size) disk else memory
