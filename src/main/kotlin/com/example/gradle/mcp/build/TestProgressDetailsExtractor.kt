@@ -63,6 +63,7 @@ internal object TestProgressDetailsExtractor {
             failureMessage = failureMessage,
             exceptionType = exceptionType,
             failureType = failureType,
+            taskPath = event.descriptor?.let(::taskPathFromDescriptor),
         ).takeUnlessBlank()
     }
 

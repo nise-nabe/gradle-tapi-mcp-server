@@ -10,6 +10,8 @@ class McpBuildInitScriptProviderTest {
         val script = readResource("/mcp-build-recorder.init.gradle")
 
         script shouldContain "projectDirectoryFromMetadataPath(gradle.ext.mcpLauncherMetadataPath)"
+        script shouldContain "mcpProjectProperty(\"mcp.launcherMetadata\")"
+        script shouldContain "mcpProjectProperty(\"mcp.ccInitScript\")"
         script shouldNotContain "gradle.rootProject.projectDir"
     }
 

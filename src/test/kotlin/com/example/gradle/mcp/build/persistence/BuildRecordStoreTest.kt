@@ -1357,7 +1357,7 @@ class BuildRecordStoreTest {
             McpBuildRecordPaths.EVENTS_FILE,
             """
             {"ts":"2026-06-14T10:00:01Z","type":"TASK_START","displayName":":test"}
-            {"ts":"2026-06-14T10:00:02Z","type":"TEST_START","displayName":"com.example.FooTest.bar()","className":"com.example.FooTest","methodName":"bar()"}
+            {"ts":"2026-06-14T10:00:02Z","type":"TEST_START","displayName":"com.example.FooTest.bar()","className":"com.example.FooTest","methodName":"bar()","taskPath":":test"}
             """.trimIndent() + "\n",
         )
 
@@ -1370,7 +1370,7 @@ class BuildRecordStoreTest {
 
         status["status"] shouldBe "running"
         val progress = status["progress"] as Map<*, *>
-        progress["runningTasks"] shouldBe listOf(":test", "com.example.FooTest.bar()")
+        progress["runningTasks"] shouldBe listOf(":test", ":test > com.example.FooTest.bar()")
         progress["runningTaskCount"] shouldBe 2
     }
 
@@ -1420,6 +1420,71 @@ class BuildRecordStoreTest {
         failed["taskPath"] shouldBe ":app:test"
         failed["message"] shouldBe "app-fail"
         (status["flakyTests"] as? List<*>).orEmpty().shouldBeEmpty()
+    }
+
+    @Test
+    fun `loadStatus merges a Tooling API failure that omitted the Gradle task path`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-merge-missing-task-path"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:00:01Z","type":"TASK_START","displayName":":app:test"}
+            {"ts":"2026-06-14T10:00:02Z","type":"TEST_FAIL","displayName":"com.example.SharedTest.sameCase()","className":"com.example.SharedTest","methodName":"sameCase()","taskPath":":app:test","failureMessage":"app-fail","exceptionType":"org.opentest4j.AssertionFailedError","failureType":"assertion"}
+            {"ts":"2026-06-14T10:00:03Z","type":"TASK_FAIL","displayName":":app:test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                status = "failed",
+                outcome = "FAILED",
+                error = "There were failing tests",
+            ).copy(
+                testFailures = listOf(
+                    FailedTestSnapshot(
+                        className = "com.example.SharedTest",
+                        methodName = "sameCase()",
+                        displayName = "com.example.SharedTest.sameCase()",
+                        failureMessage = "app-fail",
+                        exceptionType = "org.opentest4j.AssertionFailedError",
+                        failureType = "assertion",
+                    ),
+                ),
+                failedTestCount = 1,
+                failedTestNames = listOf("com.example.SharedTest.sameCase()"),
+            ),
+        )
+
+        val status = store.loadAssembledStatus(
+            projectDir,
+            buildId,
+            OutputLimitOptions(),
+            ProgressResponseOptions(includeProgress = true),
+        ).shouldNotBeNull()
+
+        val failedTests = status["testFailures"] as List<*>
+        failedTests shouldHaveSize 1
+        val failed = failedTests.single() as Map<*, *>
+        failed["taskPath"] shouldBe ":app:test"
+        failed["message"] shouldBe "app-fail"
     }
 
     @Test

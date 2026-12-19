@@ -5,6 +5,7 @@ import com.example.gradle.mcp.support.failedTestSnapshot
 import com.example.gradle.mcp.support.testFailProgressEvent
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -172,6 +173,44 @@ class FailedTestSnapshotsTest {
             ":app:test" to "app-fail",
             ":lib:test" to "lib-fail",
         )
+    }
+
+    @Test
+    fun `mergeOutcomes treats a missing task path as the same test when class and method match`() {
+        val diskFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "disk-fail",
+        ).copy(taskPath = ":app:test")
+        val liveFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "live-fail",
+        )
+
+        val merged = FailedTestSnapshots.mergeOutcomes(
+            failedLists = listOf(listOf(liveFailure), listOf(diskFailure)),
+            flakyLists = emptyList(),
+        )
+
+        merged.failedTests shouldHaveSize 1
+        merged.failedTests.single().taskPath shouldBe ":app:test"
+        merged.failedTests.single().failureMessage shouldBe "disk-fail"
+    }
+
+    @Test
+    fun `foldOutcomes treats a trailing empty parentheses as the same method`() {
+        val failed = testFailProgressEvent("com.example.FooTest", "bar()", "boom")
+        val passed = failed.copy(
+            eventType = ProgressEventTypes.TEST_SUCCESS,
+            outcome = null,
+            testDetails = failed.testDetails?.copy(methodName = "bar", failureMessage = null),
+        )
+
+        val outcomes = FailedTestSnapshots.foldOutcomes(listOf(failed, passed))
+
+        outcomes.failedTests.shouldBeEmpty()
+        outcomes.flakyTests.map { it.methodName } shouldContainExactly listOf("bar()")
     }
 
     @Test

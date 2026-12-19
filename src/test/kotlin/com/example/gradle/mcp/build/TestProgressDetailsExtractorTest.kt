@@ -3,7 +3,12 @@ package com.example.gradle.mcp.build
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.gradle.tooling.events.task.TaskOperationDescriptor
+import org.gradle.tooling.events.test.JvmTestOperationDescriptor
+import org.gradle.tooling.events.test.TestStartEvent
 import org.junit.jupiter.api.Test
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
 
 class TestProgressDetailsExtractorTest {
     @Test
@@ -110,4 +115,64 @@ class TestProgressDetailsExtractorTest {
 
         details.sourcePath shouldBe "src/test/kotlin/com/example/FooTest.kt"
     }
+
+    @Test
+    fun `fromGradleEvent keeps the Gradle task path on test events`() {
+        val details = TestProgressDetailsExtractor.fromGradleEvent(
+            testStartEvent(
+                className = "com.example.SharedTest",
+                methodName = "sameCase()",
+                taskPath = ":app:test",
+            ),
+        ).shouldNotBeNull()
+
+        details.taskPath shouldBe ":app:test"
+        details.className shouldBe "com.example.SharedTest"
+        details.methodName shouldBe "sameCase()"
+    }
+
+    private fun testStartEvent(
+        className: String,
+        methodName: String,
+        taskPath: String,
+    ): TestStartEvent {
+        val task = proxy(
+            TaskOperationDescriptor::class.java,
+            mapOf(
+                "getTaskPath" to taskPath,
+                "getDisplayName" to taskPath,
+                "getName" to taskPath,
+                "getParent" to null,
+            ),
+        )
+        val descriptor = proxy(
+            JvmTestOperationDescriptor::class.java,
+            mapOf(
+                "getClassName" to className,
+                "getMethodName" to methodName,
+                "getDisplayName" to "$className.$methodName",
+                "getName" to methodName,
+                "getParent" to task,
+                "getSource" to null,
+            ),
+        )
+        return proxy(
+            TestStartEvent::class.java,
+            mapOf(
+                "getDisplayName" to "$className.$methodName",
+                "getDescriptor" to descriptor,
+            ),
+        )
+    }
+
+    private fun <T> proxy(type: Class<T>, values: Map<String, Any?>): T =
+        type.cast(
+            Proxy.newProxyInstance(
+                type.classLoader,
+                arrayOf(type),
+                InvocationHandler { _, method, _ ->
+                    values[method.name]
+                },
+            ),
+        )
 }

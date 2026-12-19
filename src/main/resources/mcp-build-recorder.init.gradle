@@ -1,4 +1,19 @@
-def launcherMetadataPath = gradle.startParameter.projectProperties["mcp.launcherMetadata"]
+def mcpProjectProperty = { String name ->
+    def current = gradle
+    while (current != null) {
+        def value = current.startParameter.projectProperties[name]
+        if (value) {
+            return value
+        }
+        try {
+            current = current.parent
+        } catch (Exception ignored) {
+            current = null
+        }
+    }
+    return null
+}
+def launcherMetadataPath = mcpProjectProperty("mcp.launcherMetadata")
 // Event types must stay aligned with com.example.gradle.mcp.build.ProgressEventTypes (Kotlin).
 if (!launcherMetadataPath) {
     return
@@ -249,6 +264,43 @@ class McpBuildRecorderSupport {
         def canonicalRecordDir = recordDir.canonicalFile
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
+
+    static String compositeTaskPath(def gradle, String taskPath) {
+        if (taskPath == null) {
+            return null
+        }
+        def names = []
+        def current = gradle
+        while (current != null) {
+            def parent = null
+            try {
+                parent = current.parent
+            } catch (Exception ignored) {
+                parent = null
+            }
+            if (parent == null) {
+                break
+            }
+            def name = null
+            try {
+                name = current.rootProject?.name
+            } catch (Exception ignored) {
+                name = null
+            }
+            if (name) {
+                names.add(0, name)
+            }
+            current = parent
+        }
+        if (names.isEmpty()) {
+            return taskPath
+        }
+        def prefix = names.collect { ":${it}" }.join('')
+        if (taskPath == ':') {
+            return prefix
+        }
+        return taskPath.startsWith(':') ? prefix + taskPath : "${prefix}:${taskPath}"
+    }
 }
 
 // Defer metadata content reads to execution phase so configuration cache can reuse entries.
@@ -328,7 +380,7 @@ try {
 }
 
 if (configurationCacheRequested && configurationCacheRecorderApisAvailable) {
-    def ccInitScript = gradle.startParameter.projectProperties["mcp.ccInitScript"]
+    def ccInitScript = mcpProjectProperty("mcp.ccInitScript")
     if (ccInitScript) {
         apply from: ccInitScript
     }
@@ -340,10 +392,11 @@ if (!configurationCacheRequested) {
         if (gradle.ext.mcpHeartbeatTimer == null) {
             gradle.ext.mcpStartHeartbeat()
         }
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
         gradle.ext.mcpAppendEvent([
             ts          : java.time.Instant.now().toString(),
             type        : "TASK_START",
-            displayName : task.path,
+            displayName : recordedPath,
         ])
         if (task instanceof Test) {
             task.addTestListener(new TestListener() {
@@ -402,12 +455,15 @@ if (!configurationCacheRequested) {
         gradle.ext.mcpAppendEvent([
             ts          : java.time.Instant.now().toString(),
             type        : type,
-            displayName : task.path,
+            displayName : McpBuildRecorderSupport.compositeTaskPath(gradle, task.path),
             outcome     : cancellationMessage ?: state.failure?.message,
         ])
     }
 
     gradle.buildFinished { result ->
+        if (gradle.parent != null) {
+            return
+        }
         gradle.ext.mcpEnsureLauncherContext()
         def failure = result.failure
         def cancellationMessage = McpBuildRecorderSupport.cancellationMessage(failure)

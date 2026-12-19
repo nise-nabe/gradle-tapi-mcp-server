@@ -725,6 +725,43 @@ class McpBuildRecorderSupport {
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
 
+    static String compositeTaskPath(def gradle, String taskPath) {
+        if (taskPath == null) {
+            return null
+        }
+        def names = []
+        def current = gradle
+        while (current != null) {
+            def parent = null
+            try {
+                parent = current.parent
+            } catch (Exception ignored) {
+                parent = null
+            }
+            if (parent == null) {
+                break
+            }
+            def name = null
+            try {
+                name = current.rootProject?.name
+            } catch (Exception ignored) {
+                name = null
+            }
+            if (name) {
+                names.add(0, name)
+            }
+            current = parent
+        }
+        if (names.isEmpty()) {
+            return taskPath
+        }
+        def prefix = names.collect { ":${it}" }.join('')
+        if (taskPath == ':') {
+            return prefix
+        }
+        return taskPath.startsWith(':') ? prefix + taskPath : "${prefix}:${taskPath}"
+    }
+
     static Map readProblemsReportBaseline(String dirPath) {
         def file = new File(dirPath, "problems-report-baseline.json")
         if (!file.isFile()) {
@@ -969,6 +1006,7 @@ abstract class McpConfigurationCacheRecorderService
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> listenerFinishedClasses = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> listenerFinishedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Map<String, String> testXmlDirs = Collections.synchronizedMap(new LinkedHashMap<String, String>())
     private volatile boolean sawFailedTask
 
     Map launcherContext() {
@@ -1090,11 +1128,7 @@ abstract class McpConfigurationCacheRecorderService
 
     void recordTestOutcomes(String taskPath, boolean taskFailed) {
         def context = launcherContext()
-        def xmlFiles = McpBuildRecorderSupport.testResultXmlFiles(
-            projectDirectory(),
-            taskPath,
-            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
-        )
+        def xmlFiles = xmlFilesForTask(taskPath, McpBuildRecorderSupport.startedAtMillis(context.recordDirPath))
         xmlFiles.each { xmlFile ->
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
                 this.recordXmlTestOutcome(outcome, taskFailed, taskPath)
@@ -1108,15 +1142,57 @@ abstract class McpConfigurationCacheRecorderService
         if (gradleResult?.status != 'failed' && !sawFailedTask) {
             return
         }
+        def startedAt = McpBuildRecorderSupport.startedAtMillis(context.recordDirPath)
+        if (!testXmlDirs.isEmpty()) {
+            testXmlDirs.each { dirPath, taskPath ->
+                def xmlFiles = []
+                McpBuildRecorderSupport.collectXmlFiles(new File(dirPath), xmlFiles, startedAt, 0)
+                xmlFiles.each { xmlFile ->
+                    McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
+                        this.recordXmlTestOutcome(outcome, true, taskPath)
+                    }
+                }
+            }
+            return
+        }
         def projectDir = projectDirectory()
         McpBuildRecorderSupport.allTestResultXmlFiles(
             projectDir,
-            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
+            startedAt,
         ).each { xmlFile ->
             def taskPath = McpBuildRecorderSupport.taskPathForTestResultXml(projectDir, xmlFile)
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
                 this.recordXmlTestOutcome(outcome, true, taskPath)
             }
+        }
+    }
+
+    List xmlFilesForTask(String taskPath, Long startedAt) {
+        def remembered = testXmlDirs.find { it.value == taskPath }?.key
+        if (remembered) {
+            def xmlFiles = []
+            McpBuildRecorderSupport.collectXmlFiles(new File(remembered), xmlFiles, startedAt, 0)
+            return xmlFiles
+        }
+        return McpBuildRecorderSupport.testResultXmlFiles(projectDirectory(), taskPath, startedAt)
+    }
+
+    void rememberTestXmlDir(Test task, String taskPath) {
+        try {
+            def dir = null
+            try {
+                dir = task.reports.junitXml.outputLocation.get().asFile
+            } catch (Exception ignored) {
+                try {
+                    dir = task.reports.junitXml.destination
+                } catch (Exception ignoredAgain) {
+                    dir = null
+                }
+            }
+            if (dir != null && taskPath) {
+                testXmlDirs[dir.canonicalFile.absolutePath] = taskPath
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -1132,9 +1208,10 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    void attachTestListener(Test task) {
+    void attachTestListener(Test task, String taskPath = null) {
         def recorder = this
-        def recordedTaskPath = task.path
+        def recordedTaskPath = taskPath ?: task.path
+        rememberTestXmlDir(task, recordedTaskPath)
         task.addTestListener(new TestListener() {
             @Override
             void beforeSuite(TestDescriptor descriptor) {}
@@ -1234,6 +1311,15 @@ abstract class McpConfigurationCacheRecorderService
             listenerFinishedTestKeys,
             taskPath,
         )) {
+            if (outcome.result == 'failed') {
+                def key = McpBuildRecorderSupport.recordedTestKey(
+                    taskPath,
+                    outcome.className as String,
+                    outcome.methodName as String,
+                    outcome.displayName as String,
+                )
+                upgradeFailedTestOutcome(key, outcome, taskPath)
+            }
             return
         }
         recordTestOutcome(outcome, taskFailed, taskPath)
@@ -1455,13 +1541,13 @@ def listenerProvider = gradle.sharedServices.registerIfAbsent(
 gradle.beforeProject { project ->
     project.tasks.configureEach { task ->
         task.usesService(listenerProvider)
-        def recordedPath = task.path
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
         task.doFirst { executed ->
             try {
                 def recorder = listenerProvider.get()
                 recorder.recordTaskStart(recordedPath)
                 if (executed instanceof Test) {
-                    recorder.attachTestListener(executed)
+                    recorder.attachTestListener(executed, recordedPath)
                 }
             } catch (Exception ignored) {
             }
@@ -1473,6 +1559,9 @@ gradle.projectsLoaded {
     gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
     listenerProvider.get().startHeartbeatIfNeeded()
 
+    if (gradle.parent != null) {
+        return
+    }
     def flowScope = gradle.services.get(FlowScope)
     def flowProviders = gradle.services.get(FlowProviders)
     flowScope.always(McpBuildFinalizeFlowAction) { spec ->

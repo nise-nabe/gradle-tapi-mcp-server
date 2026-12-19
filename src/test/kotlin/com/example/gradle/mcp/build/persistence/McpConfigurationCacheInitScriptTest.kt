@@ -39,6 +39,10 @@ class McpConfigurationCacheInitScriptTest {
         script shouldContain "taskPath    : taskPath"
         script shouldContain "taskPath       : existing.taskPath ?: taskPath"
         script shouldContain "synchronized void startHeartbeatIfNeeded()"
+        script shouldContain "compositeTaskPath"
+        script shouldContain "if (gradle.parent != null)"
+        script shouldContain "rememberTestXmlDir"
+        script shouldContain "testXmlDirs"
     }
 
     private fun readConfigurationCacheInitScript(): String =
