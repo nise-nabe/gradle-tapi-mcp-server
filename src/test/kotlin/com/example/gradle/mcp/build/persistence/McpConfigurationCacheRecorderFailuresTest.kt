@@ -255,6 +255,62 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `keeps XML fallback for a later test when only an earlier test finished`() {
+        val finishedClasses = linkedSetOf<String>()
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, "com.example.FooTest", "first()", "first()")
+
+        val firstCovered = xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
+            finishedClasses,
+            finishedTestKeys,
+        )
+        val laterCovered = xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
+            finishedClasses,
+            finishedTestKeys,
+        )
+
+        firstCovered shouldBe true
+        laterCovered shouldBe false
+    }
+
+    @Test
+    fun `matches listener display names to JUnit XML method names`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, "com.example.FooTest", "named()", "custom display")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "custom display"),
+            emptySet<String>(),
+            finishedTestKeys,
+        ) shouldBe true
+    }
+
+    @Test
+    fun `treats only the class suite as a finished test class`() {
+        val classSuite = supportClass.getMethod("isFinishedTestClassSuite", Any::class.java)
+            .invoke(null, TestDescriptorStub("com.example.FooTest", "com.example.FooTest"))
+        val methodSuite = supportClass.getMethod("isFinishedTestClassSuite", Any::class.java)
+            .invoke(null, TestDescriptorStub("com.example.FooTest", "param(String)"))
+
+        classSuite shouldBe true
+        methodSuite shouldBe false
+    }
+
+    @Test
     fun `treats Gradle placeholder exception types as upgradeable`() {
         val placeholder = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
             .invoke(null, "org.gradle.internal.serialize.PlaceholderAssertionError")
@@ -264,6 +320,18 @@ class McpConfigurationCacheRecorderFailuresTest {
         placeholder shouldBe true
         real shouldBe false
     }
+
+    private fun xmlOutcomeCovered(
+        outcome: Map<String, String>,
+        finishedClasses: Set<String>,
+        finishedTestKeys: Set<String>,
+    ): Boolean =
+        supportClass.getMethod(
+            "xmlOutcomeCoveredByListener",
+            Map::class.java,
+            Set::class.java,
+            Set::class.java,
+        ).invoke(null, outcome, finishedClasses, finishedTestKeys) as Boolean
 }
 
 private class TestResultStub(
@@ -272,4 +340,12 @@ private class TestResultStub(
 ) {
     fun getException(): RuntimeException = exception
     fun getFailures(): List<Map<String, Any?>> = failures
+}
+
+private class TestDescriptorStub(
+    private val className: String,
+    private val name: String,
+) {
+    fun getClassName(): String = className
+    fun getName(): String = name
 }

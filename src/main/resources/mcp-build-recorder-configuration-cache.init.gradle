@@ -149,6 +149,37 @@ class McpBuildRecorderSupport {
         [className, methodName].findAll { it }.join('.')
     }
 
+    static String listenerTestKey(String className, String testName) {
+        return "${className ?: ''}|${normalizeTestMethodName(testName)}"
+    }
+
+    static void rememberListenerTest(Set keys, String className, String methodName, String displayName) {
+        if (!className) {
+            return
+        }
+        if (methodName) {
+            keys.add(listenerTestKey(className, methodName))
+        }
+        if (displayName) {
+            keys.add(listenerTestKey(className, displayName))
+        }
+    }
+
+    static boolean isFinishedTestClassSuite(def descriptor) {
+        def className = descriptor?.className
+        def name = descriptor?.name
+        return className && name && className == name
+    }
+
+    static boolean xmlOutcomeCoveredByListener(Map outcome, Set finishedClasses, Set finishedTestKeys) {
+        def className = outcome?.className as String
+        if (className && finishedClasses?.contains(className)) {
+            return true
+        }
+        def methodName = outcome?.methodName as String
+        return className && methodName && finishedTestKeys?.contains(listenerTestKey(className, methodName))
+    }
+
     static boolean isPlaceholderExceptionType(String exceptionType) {
         return exceptionType != null && exceptionType.startsWith('org.gradle.internal.serialize.Placeholder')
     }
@@ -898,6 +929,7 @@ abstract class McpConfigurationCacheRecorderService
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> listenerFinishedClasses = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Set<String> listenerFinishedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private volatile boolean sawFailedTask
 
     Map launcherContext() {
@@ -1066,7 +1098,9 @@ abstract class McpConfigurationCacheRecorderService
             void beforeSuite(TestDescriptor descriptor) {}
 
             @Override
-            void afterSuite(TestDescriptor descriptor, TestResult result) {}
+            void afterSuite(TestDescriptor descriptor, TestResult result) {
+                recorder.recordTestClassFinish(descriptor)
+            }
 
             @Override
             void beforeTest(TestDescriptor descriptor) {
@@ -1101,9 +1135,12 @@ abstract class McpConfigurationCacheRecorderService
             def className = descriptor.className
             def methodName = descriptor.name
             def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
-            if (className) {
-                listenerFinishedClasses.add(className)
-            }
+            McpBuildRecorderSupport.rememberListenerTest(
+                listenerFinishedTestKeys,
+                className,
+                methodName,
+                descriptor.displayName,
+            )
             if (result.resultType == TestResult.ResultType.FAILURE) {
                 def exception = result.exception
                 def exceptionType = McpBuildRecorderSupport.exceptionTypeFromTestResult(result)
@@ -1137,9 +1174,21 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
+    void recordTestClassFinish(TestDescriptor descriptor) {
+        try {
+            if (McpBuildRecorderSupport.isFinishedTestClassSuite(descriptor)) {
+                listenerFinishedClasses.add(descriptor.className)
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     void recordXmlTestOutcome(Map outcome, boolean taskFailed) {
-        def className = outcome.className as String
-        if (className && listenerFinishedClasses.contains(className)) {
+        if (McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
+            outcome,
+            listenerFinishedClasses,
+            listenerFinishedTestKeys,
+        )) {
             return
         }
         recordTestOutcome(outcome, taskFailed)
