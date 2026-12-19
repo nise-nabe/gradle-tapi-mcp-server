@@ -897,6 +897,7 @@ abstract class McpConfigurationCacheRecorderService
     private final List<Map> collectedProblems = Collections.synchronizedList(new ArrayList<Map>())
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Set<String> listenerFinishedClasses = Collections.synchronizedSet(new LinkedHashSet<String>())
     private volatile boolean sawFailedTask
 
     Map launcherContext() {
@@ -1025,7 +1026,7 @@ abstract class McpConfigurationCacheRecorderService
         )
         xmlFiles.each { xmlFile ->
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordTestOutcome(outcome, taskFailed)
+                this.recordXmlTestOutcome(outcome, taskFailed)
             }
         }
     }
@@ -1041,7 +1042,7 @@ abstract class McpConfigurationCacheRecorderService
             McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
         ).each { xmlFile ->
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordTestOutcome(outcome, true)
+                this.recordXmlTestOutcome(outcome, true)
             }
         }
     }
@@ -1100,6 +1101,9 @@ abstract class McpConfigurationCacheRecorderService
             def className = descriptor.className
             def methodName = descriptor.name
             def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
+            if (className) {
+                listenerFinishedClasses.add(className)
+            }
             if (result.resultType == TestResult.ResultType.FAILURE) {
                 def exception = result.exception
                 def exceptionType = McpBuildRecorderSupport.exceptionTypeFromTestResult(result)
@@ -1131,6 +1135,14 @@ abstract class McpConfigurationCacheRecorderService
             ], false)
         } catch (Exception ignored) {
         }
+    }
+
+    void recordXmlTestOutcome(Map outcome, boolean taskFailed) {
+        def className = outcome.className as String
+        if (className && listenerFinishedClasses.contains(className)) {
+            return
+        }
+        recordTestOutcome(outcome, taskFailed)
     }
 
     void recordTestOutcome(Map outcome, boolean taskFailed) {
