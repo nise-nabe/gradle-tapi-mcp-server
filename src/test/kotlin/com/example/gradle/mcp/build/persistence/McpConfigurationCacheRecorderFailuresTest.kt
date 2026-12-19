@@ -264,21 +264,44 @@ class McpConfigurationCacheRecorderFailuresTest {
             String::class.java,
             String::class.java,
             String::class.java,
-        ).invoke(null, finishedTestKeys, "com.example.FooTest", "first()", "first()")
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "first()", "first()")
 
         val firstCovered = xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
             finishedClasses,
             finishedTestKeys,
+            ":test",
         )
         val laterCovered = xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
             finishedClasses,
             finishedTestKeys,
+            ":test",
         )
 
         firstCovered shouldBe true
         laterCovered shouldBe false
+    }
+
+    @Test
+    fun `does not treat another task's finished test as XML coverage`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":app:test", "com.example.FooTest", "first()", "first()")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
+            emptySet<String>(),
+            finishedTestKeys,
+            ":lib:test",
+        ) shouldBe false
     }
 
     @Test
@@ -290,13 +313,30 @@ class McpConfigurationCacheRecorderFailuresTest {
             String::class.java,
             String::class.java,
             String::class.java,
-        ).invoke(null, finishedTestKeys, "com.example.FooTest", "named()", "custom display")
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "named()", "custom display")
 
         xmlOutcomeCovered(
             mapOf("className" to "com.example.FooTest", "methodName" to "custom display"),
             emptySet<String>(),
             finishedTestKeys,
+            ":test",
         ) shouldBe true
+    }
+
+    @Test
+    fun `derives a nested test task path from a JUnit XML file`(@TempDir projectDir: File) {
+        val xml = File(projectDir, "app/build/test-results/test/TEST-com.example.FooTest.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText("<testsuite/>")
+
+        val taskPath = supportClass.getMethod(
+            "taskPathForTestResultXml",
+            File::class.java,
+            File::class.java,
+        ).invoke(null, projectDir, xml)
+
+        taskPath shouldBe ":app:test"
     }
 
     @Test
@@ -325,13 +365,15 @@ class McpConfigurationCacheRecorderFailuresTest {
         outcome: Map<String, String>,
         finishedClasses: Set<String>,
         finishedTestKeys: Set<String>,
+        taskPath: String,
     ): Boolean =
         supportClass.getMethod(
             "xmlOutcomeCoveredByListener",
             Map::class.java,
             Set::class.java,
             Set::class.java,
-        ).invoke(null, outcome, finishedClasses, finishedTestKeys) as Boolean
+            String::class.java,
+        ).invoke(null, outcome, finishedClasses, finishedTestKeys, taskPath) as Boolean
 }
 
 private class TestResultStub(

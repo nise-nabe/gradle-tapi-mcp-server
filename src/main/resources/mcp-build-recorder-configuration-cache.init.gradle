@@ -149,19 +149,23 @@ class McpBuildRecorderSupport {
         [className, methodName].findAll { it }.join('.')
     }
 
-    static String listenerTestKey(String className, String testName) {
-        return "${className ?: ''}|${normalizeTestMethodName(testName)}"
+    static String listenerClassKey(String taskPath, String className) {
+        return "${taskPath ?: ''}|${className ?: ''}"
     }
 
-    static void rememberListenerTest(Set keys, String className, String methodName, String displayName) {
+    static String listenerTestKey(String taskPath, String className, String testName) {
+        return "${taskPath ?: ''}|${className ?: ''}|${normalizeTestMethodName(testName)}"
+    }
+
+    static void rememberListenerTest(Set keys, String taskPath, String className, String methodName, String displayName) {
         if (!className) {
             return
         }
         if (methodName) {
-            keys.add(listenerTestKey(className, methodName))
+            keys.add(listenerTestKey(taskPath, className, methodName))
         }
         if (displayName) {
-            keys.add(listenerTestKey(className, displayName))
+            keys.add(listenerTestKey(taskPath, className, displayName))
         }
     }
 
@@ -171,13 +175,46 @@ class McpBuildRecorderSupport {
         return className && name && className == name
     }
 
-    static boolean xmlOutcomeCoveredByListener(Map outcome, Set finishedClasses, Set finishedTestKeys) {
+    static boolean xmlOutcomeCoveredByListener(Map outcome, Set finishedClasses, Set finishedTestKeys, String taskPath) {
         def className = outcome?.className as String
-        if (className && finishedClasses?.contains(className)) {
+        if (className && finishedClasses?.contains(listenerClassKey(taskPath, className))) {
             return true
         }
         def methodName = outcome?.methodName as String
-        return className && methodName && finishedTestKeys?.contains(listenerTestKey(className, methodName))
+        return className && methodName && finishedTestKeys?.contains(listenerTestKey(taskPath, className, methodName))
+    }
+
+    static String taskPathForTestResultXml(File projectDirectory, File xmlFile) {
+        if (projectDirectory == null || xmlFile == null) {
+            return null
+        }
+        def current = xmlFile.parentFile
+        while (current != null) {
+            if (current.name == 'test-results') {
+                def taskDir = xmlFile.parentFile
+                while (taskDir != null && taskDir.parentFile != current) {
+                    taskDir = taskDir.parentFile
+                }
+                def taskName = taskDir?.name
+                def buildDir = current.parentFile
+                def moduleDir = buildDir?.name == 'build' ? buildDir.parentFile : null
+                if (!taskName || moduleDir == null) {
+                    return null
+                }
+                def projectPath = projectDirectory.canonicalFile.toPath()
+                def modulePath = moduleDir.canonicalFile.toPath()
+                if (modulePath == projectPath) {
+                    return ":${taskName}"
+                }
+                if (!modulePath.startsWith(projectPath)) {
+                    return null
+                }
+                def relative = projectPath.relativize(modulePath).toString().replace(File.separator, ':')
+                return relative ? ":${relative}:${taskName}" : ":${taskName}"
+            }
+            current = current.parentFile
+        }
+        return null
     }
 
     static boolean isPlaceholderExceptionType(String exceptionType) {
@@ -1058,7 +1095,7 @@ abstract class McpConfigurationCacheRecorderService
         )
         xmlFiles.each { xmlFile ->
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordXmlTestOutcome(outcome, taskFailed)
+                this.recordXmlTestOutcome(outcome, taskFailed, taskPath)
             }
         }
     }
@@ -1069,12 +1106,14 @@ abstract class McpConfigurationCacheRecorderService
         if (gradleResult?.status != 'failed' && !sawFailedTask) {
             return
         }
+        def projectDir = projectDirectory()
         McpBuildRecorderSupport.allTestResultXmlFiles(
-            projectDirectory(),
+            projectDir,
             McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
         ).each { xmlFile ->
+            def taskPath = McpBuildRecorderSupport.taskPathForTestResultXml(projectDir, xmlFile)
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordXmlTestOutcome(outcome, true)
+                this.recordXmlTestOutcome(outcome, true, taskPath)
             }
         }
     }
@@ -1093,13 +1132,14 @@ abstract class McpConfigurationCacheRecorderService
 
     void attachTestListener(Test task) {
         def recorder = this
+        def recordedTaskPath = task.path
         task.addTestListener(new TestListener() {
             @Override
             void beforeSuite(TestDescriptor descriptor) {}
 
             @Override
             void afterSuite(TestDescriptor descriptor, TestResult result) {
-                recorder.recordTestClassFinish(descriptor)
+                recorder.recordTestClassFinish(descriptor, recordedTaskPath)
             }
 
             @Override
@@ -1109,7 +1149,7 @@ abstract class McpConfigurationCacheRecorderService
 
             @Override
             void afterTest(TestDescriptor descriptor, TestResult result) {
-                recorder.recordTestFinish(descriptor, result)
+                recorder.recordTestFinish(descriptor, result, recordedTaskPath)
             }
         })
     }
@@ -1130,13 +1170,14 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    void recordTestFinish(TestDescriptor descriptor, TestResult result) {
+    void recordTestFinish(TestDescriptor descriptor, TestResult result, String taskPath) {
         try {
             def className = descriptor.className
             def methodName = descriptor.name
             def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
             McpBuildRecorderSupport.rememberListenerTest(
                 listenerFinishedTestKeys,
+                taskPath,
                 className,
                 methodName,
                 descriptor.displayName,
@@ -1174,20 +1215,23 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    void recordTestClassFinish(TestDescriptor descriptor) {
+    void recordTestClassFinish(TestDescriptor descriptor, String taskPath) {
         try {
             if (McpBuildRecorderSupport.isFinishedTestClassSuite(descriptor)) {
-                listenerFinishedClasses.add(descriptor.className)
+                listenerFinishedClasses.add(
+                    McpBuildRecorderSupport.listenerClassKey(taskPath, descriptor.className),
+                )
             }
         } catch (Exception ignored) {
         }
     }
 
-    void recordXmlTestOutcome(Map outcome, boolean taskFailed) {
+    void recordXmlTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
         if (McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
             outcome,
             listenerFinishedClasses,
             listenerFinishedTestKeys,
+            taskPath,
         )) {
             return
         }
