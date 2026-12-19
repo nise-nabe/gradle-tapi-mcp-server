@@ -71,6 +71,7 @@ class BuildRecordStore(
         val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDirectory)
         writeAtomically(metadataFile, encodeMcpJson(metadata))
         writeInitialGradleRunningState(recordDir, buildId, taskNames)
+        GradleProblemsReportReader.writeBaseline(projectDirectory, recordDir)
         return metadataFile
     }
 

@@ -59,6 +59,7 @@ class BuildRecordStoreTest {
         val gradleResult = store.readGradleResult(recordDir).shouldNotBeNull()
         gradleResult.status shouldBe "running"
         gradleResult.taskNames shouldBe listOf("build")
+        File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).isFile shouldBe true
     }
 
     @Test

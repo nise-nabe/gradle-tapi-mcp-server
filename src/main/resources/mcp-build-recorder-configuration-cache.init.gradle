@@ -1037,8 +1037,7 @@ abstract class McpConfigurationCacheRecorderService
             def gradleResult = recordDirPath == null ? null : McpBuildRecorderSupport.readGradleResult(recordDirPath)
             def buildFailed = gradleResult?.status == 'failed' || sawFailedTask
             if (buildFailed) {
-                def waitForReport = sawCompileFailure && collectedProblems.isEmpty()
-                recordProblemsFromReports(waitForReport)
+                recordProblemsFromReports(false)
             }
             writeFailuresSnapshot()
         } catch (Exception ignored) {
@@ -1097,21 +1096,13 @@ abstract class McpBuildFinalizeFlowAction implements FlowAction<McpBuildFinalize
             def existing = McpBuildRecorderSupport.readGradleFailures(context.recordDirPath)
             def problems = existing.problems ?: []
             def testFailures = existing.testFailures ?: []
-            if (problems.isEmpty() && testFailures.isEmpty() &&
-                !McpBuildRecorderSupport.hasTestFailEvent(context.recordDirPath)) {
-                problems = McpBuildRecorderSupport.waitForFreshProblems(
-                    McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
-                    context.recordDirPath,
-                )
-            } else {
-                def baseline = McpBuildRecorderSupport.readProblemsReportBaseline(context.recordDirPath)
-                McpBuildRecorderSupport.problemsReportFiles(
-                    McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
-                    startedAt,
-                    baseline,
-                ).each { report ->
-                    problems = problems + McpBuildRecorderSupport.readProblemsFromReport(report)
-                }
+            def baseline = McpBuildRecorderSupport.readProblemsReportBaseline(context.recordDirPath)
+            McpBuildRecorderSupport.problemsReportFiles(
+                McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
+                startedAt,
+                baseline,
+            ).each { report ->
+                problems = problems + McpBuildRecorderSupport.readProblemsFromReport(report)
             }
             McpBuildRecorderSupport.mergeProblemsIntoSnapshot(context.recordDirPath, problems)
         }
@@ -1128,22 +1119,6 @@ gradle.projectsLoaded {
     }
     gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
     listenerProvider.get().startHeartbeatIfNeeded()
-    def problemsReportBaselineWritten = false
-    gradle.taskGraph.beforeTask {
-        if (problemsReportBaselineWritten) {
-            return
-        }
-        problemsReportBaselineWritten = true
-        def metadataPath = gradle.ext.mcpLauncherMetadataPath
-        def context = McpBuildRecorderSupport.readLauncherMetadata(
-            metadataPath,
-            McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
-        )
-        McpBuildRecorderSupport.writeProblemsReportBaseline(
-            context.recordDirPath,
-            McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
-        )
-    }
 
     def flowScope = gradle.services.get(FlowScope)
     def flowProviders = gradle.services.get(FlowProviders)
