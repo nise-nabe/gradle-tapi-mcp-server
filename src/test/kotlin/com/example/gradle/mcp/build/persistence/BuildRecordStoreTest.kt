@@ -1682,7 +1682,7 @@ class BuildRecordStoreTest {
             </body></html>
             """.trimIndent(),
         )
-        report.setLastModified(Instant.parse("2026-06-14T10:10:00Z").toEpochMilli())
+        report.setLastModified(Instant.parse("2026-06-14T10:02:03Z").toEpochMilli())
 
         val second = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
             .shouldNotBeNull()

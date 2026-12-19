@@ -324,6 +324,9 @@ class BuildRecordStore(
             artifacts.stdout.text,
             artifacts.stderr.text,
         )
+        if (!artifacts.gradleFailures?.problems.isNullOrEmpty()) {
+            return artifacts
+        }
         val recovered = GradleProblemsReportReader.problemsForFailedCompile(
             artifacts,
             resolved.status,

@@ -29,6 +29,9 @@ internal object GradleProblemsReportReader {
         status: String,
         isRunning: Boolean,
     ): List<BuildProblemSnapshot> {
+        if (!artifacts.gradleFailures?.problems.isNullOrEmpty()) {
+            return emptyList()
+        }
         if (isRunning && !hasFailedTask(artifacts.events)) {
             return emptyList()
         }
