@@ -363,7 +363,7 @@ class BuildProgressTracker(
         testDetails: TestProgressDetailsSnapshot? = null,
         recordTestFailure: Boolean = true,
     ) {
-        taskProgress.apply(eventType, displayName, recordTestFailure)
+        taskProgress.apply(eventType, displayName, recordTestFailure, testDetails?.taskPath)
         when (eventType) {
             ProgressEventTypes.TEST_SUCCESS -> {
                 FailedTestSnapshots.recordSuccess(
@@ -372,6 +372,7 @@ class BuildProgressTracker(
                     testDetails?.className,
                     testDetails?.methodName,
                     displayName,
+                    testDetails?.taskPath,
                 )
             }
             ProgressEventTypes.TEST_FAIL -> {

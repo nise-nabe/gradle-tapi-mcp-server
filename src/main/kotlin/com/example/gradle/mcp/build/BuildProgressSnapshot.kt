@@ -13,6 +13,7 @@ data class TestProgressDetailsSnapshot(
     val failureMessage: String? = null,
     val exceptionType: String? = null,
     val failureType: String? = null,
+    val taskPath: String? = null,
 )
 
 @Serializable
@@ -25,6 +26,7 @@ data class FailedTestSnapshot(
     val failureType: String? = null,
     val sourceFile: String? = null,
     val line: Int? = null,
+    val taskPath: String? = null,
 ) {
     fun qualifiedName(): String? =
         when {
@@ -47,6 +49,7 @@ data class FailedTestSnapshot(
             }
             sourceFile?.let { put("sourceFile", it) }
             line?.let { put("line", it) }
+            taskPath?.let { put("taskPath", it) }
         }
 }
 

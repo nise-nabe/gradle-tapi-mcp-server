@@ -1149,7 +1149,7 @@ abstract class McpConfigurationCacheRecorderService
 
             @Override
             void beforeTest(TestDescriptor descriptor) {
-                recorder.recordTestStart(descriptor)
+                recorder.recordTestStart(descriptor, recordedTaskPath)
             }
 
             @Override
@@ -1159,7 +1159,7 @@ abstract class McpConfigurationCacheRecorderService
         })
     }
 
-    void recordTestStart(TestDescriptor descriptor) {
+    void recordTestStart(TestDescriptor descriptor, String taskPath) {
         try {
             startHeartbeatIfNeeded()
             def className = descriptor.className
@@ -1170,6 +1170,7 @@ abstract class McpConfigurationCacheRecorderService
                 displayName : McpBuildRecorderSupport.testDisplayName(className, methodName),
                 className   : className,
                 methodName  : methodName,
+                taskPath    : taskPath,
             ])
         } catch (Exception ignored) {
         }
@@ -1265,6 +1266,7 @@ abstract class McpConfigurationCacheRecorderService
                 displayName : outcome.displayName,
                 className   : outcome.className,
                 methodName  : outcome.methodName,
+                taskPath    : taskPath,
             ])
             return
         }
@@ -1275,6 +1277,7 @@ abstract class McpConfigurationCacheRecorderService
                 displayName : outcome.displayName,
                 className   : outcome.className,
                 methodName  : outcome.methodName,
+                taskPath    : taskPath,
             ])
         }
     }
@@ -1289,7 +1292,7 @@ abstract class McpConfigurationCacheRecorderService
             exceptionType  : outcome.exceptionType,
             failureType    : outcome.failureType,
         ])
-        appendEvent(failedTestEvent(outcome))
+        appendEvent(failedTestEvent(outcome + [taskPath: taskPath]))
     }
 
     void upgradeFailedTestOutcome(String key, Map outcome, String taskPath) {
@@ -1335,6 +1338,7 @@ abstract class McpConfigurationCacheRecorderService
             failureMessage : outcome.failureMessage,
             exceptionType  : outcome.exceptionType,
             failureType    : outcome.failureType,
+            taskPath       : outcome.taskPath,
         ]
     }
 

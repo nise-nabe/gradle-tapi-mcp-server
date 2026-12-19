@@ -23,7 +23,9 @@ import com.example.gradle.mcp.model.OutputLimitOptions
 import com.example.gradle.mcp.protocol.ProgressResponseOptions
 import com.example.gradle.mcp.protocol.decodeMcpJson
 import com.example.gradle.mcp.protocol.encodeMcpJson
+import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContain
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
@@ -1370,6 +1372,54 @@ class BuildRecordStoreTest {
         val progress = status["progress"] as Map<*, *>
         progress["runningTasks"] shouldBe listOf(":test", "com.example.FooTest.bar()")
         progress["runningTaskCount"] shouldBe 2
+    }
+
+    @Test
+    fun `loadStatus keeps the same test outcome distinct across Gradle tasks`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-same-test-across-tasks"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:00:01Z","type":"TASK_START","displayName":":app:test"}
+            {"ts":"2026-06-14T10:00:02Z","type":"TASK_START","displayName":":lib:test"}
+            {"ts":"2026-06-14T10:00:03Z","type":"TEST_START","displayName":"com.example.SharedTest.sameCase()","className":"com.example.SharedTest","methodName":"sameCase()","taskPath":":app:test"}
+            {"ts":"2026-06-14T10:00:04Z","type":"TEST_FAIL","displayName":"com.example.SharedTest.sameCase()","className":"com.example.SharedTest","methodName":"sameCase()","taskPath":":app:test","failureMessage":"app-fail","exceptionType":"org.opentest4j.AssertionFailedError","failureType":"assertion"}
+            {"ts":"2026-06-14T10:00:05Z","type":"TEST_START","displayName":"com.example.SharedTest.sameCase()","className":"com.example.SharedTest","methodName":"sameCase()","taskPath":":lib:test"}
+            {"ts":"2026-06-14T10:00:06Z","type":"TEST_SUCCESS","displayName":"com.example.SharedTest.sameCase()","className":"com.example.SharedTest","methodName":"sameCase()","taskPath":":lib:test"}
+            {"ts":"2026-06-14T10:00:07Z","type":"TASK_FAIL","displayName":":app:test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:00:08Z","type":"TASK_SUCCESS","displayName":":lib:test"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(
+            projectDir,
+            buildId,
+            OutputLimitOptions(),
+            ProgressResponseOptions(includeProgress = true),
+        ).shouldNotBeNull()
+
+        val failedTests = status["testFailures"] as List<*>
+        failedTests shouldHaveSize 1
+        val failed = failedTests.single() as Map<*, *>
+        failed["taskPath"] shouldBe ":app:test"
+        failed["message"] shouldBe "app-fail"
+        (status["flakyTests"] as? List<*>).orEmpty().shouldBeEmpty()
     }
 
     @Test

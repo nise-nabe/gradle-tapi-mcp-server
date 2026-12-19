@@ -22,6 +22,20 @@ class TestProgressDetailsExtractorTest {
     }
 
     @Test
+    fun `fromDiskMap keeps the Gradle task path on test events`() {
+        val details = TestProgressDetailsExtractor.fromDiskMap(
+            ProgressEventTypes.TEST_SUCCESS,
+            mapOf(
+                "className" to "com.example.SharedTest",
+                "methodName" to "sameCase()",
+                "taskPath" to ":lib:test",
+            ),
+        ).shouldNotBeNull()
+
+        details.taskPath shouldBe ":lib:test"
+    }
+
+    @Test
     fun `fromDiskMap keeps failureMessage for failed test events`() {
         val details = TestProgressDetailsExtractor.fromDiskMap(
             ProgressEventTypes.TEST_FAIL,

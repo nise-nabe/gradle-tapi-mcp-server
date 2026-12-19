@@ -140,6 +140,41 @@ class FailedTestSnapshotsTest {
     }
 
     @Test
+    fun `foldOutcomes keeps mixed outcomes for the same test in different Gradle tasks`() {
+        val appFailure = testFailProgressEvent(
+            "com.example.SharedTest",
+            "sameCase()",
+            "app-fail",
+            taskPath = ":app:test",
+        )
+        val libSuccess = appFailure.copy(
+            eventType = ProgressEventTypes.TEST_SUCCESS,
+            outcome = null,
+            testDetails = appFailure.testDetails?.copy(
+                failureMessage = null,
+                taskPath = ":lib:test",
+            ),
+        )
+        val libFailure = testFailProgressEvent(
+            "com.example.SharedTest",
+            "sameCase()",
+            "lib-fail",
+            taskPath = ":lib:test",
+        )
+
+        val mixed = FailedTestSnapshots.foldOutcomes(listOf(appFailure, libSuccess))
+        mixed.failedTests.map { it.taskPath to it.failureMessage } shouldContainExactly
+            listOf(":app:test" to "app-fail")
+        mixed.flakyTests.shouldBeEmpty()
+
+        val bothFailed = FailedTestSnapshots.foldOutcomes(listOf(appFailure, libFailure))
+        bothFailed.failedTests.map { it.taskPath to it.failureMessage } shouldContainExactly listOf(
+            ":app:test" to "app-fail",
+            ":lib:test" to "lib-fail",
+        )
+    }
+
+    @Test
     fun `fromEvents caps tracked failed tests`() {
         val events = (1..11).map { index ->
             testFailProgressEvent("com.example.Test$index", "fails$index", "failure $index")

@@ -36,6 +36,7 @@ class McpConfigurationCacheInitScriptTest {
         script shouldContain "taskPathForTestResultXml"
         script shouldContain "listenerClassKey"
         script shouldContain "recordedTestKey"
+        script shouldContain "taskPath    : taskPath"
         script shouldContain "taskPath       : existing.taskPath ?: taskPath"
         script shouldContain "synchronized void startHeartbeatIfNeeded()"
     }

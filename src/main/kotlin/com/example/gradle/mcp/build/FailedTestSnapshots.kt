@@ -74,6 +74,7 @@ internal object FailedTestSnapshots {
                         event.testDetails?.className,
                         event.testDetails?.methodName,
                         event.displayName,
+                        event.testDetails?.taskPath,
                     )
                 }
             }
@@ -100,6 +101,7 @@ internal object FailedTestSnapshots {
             failureType = failureType ?: testDetails?.failureType,
             sourceFile = testDetails?.sourcePath?.substringAfterLast('/'),
             line = testDetails?.sourceLine,
+            taskPath = testDetails?.taskPath,
         )
 
     fun isReportableFailure(failedTest: FailedTestSnapshot?): Boolean {
@@ -132,8 +134,9 @@ internal object FailedTestSnapshots {
         className: String?,
         methodName: String?,
         displayName: String,
+        taskPath: String? = null,
     ) {
-        val previous = failed.remove(identityKey(className, methodName, displayName)) ?: return
+        val previous = failed.remove(identityKey(className, methodName, displayName, taskPath)) ?: return
         remember(flaky, previous)
     }
 
@@ -191,6 +194,7 @@ internal fun FailedTestSnapshot.fillingGapsFrom(previous: FailedTestSnapshot?): 
         failureType = failureType ?: previous.failureType,
         sourceFile = sourceFile ?: previous.sourceFile,
         line = line ?: previous.line,
+        taskPath = taskPath ?: previous.taskPath,
     )
 }
 
@@ -200,12 +204,19 @@ internal data class FoldedTestOutcomes(
 )
 
 /** Method retries share class and method; Gradle's finish display name changes with the outcome. */
-internal fun identityKey(className: String?, methodName: String?, displayName: String): String =
-    if (!className.isNullOrBlank() && !methodName.isNullOrBlank()) {
+internal fun identityKey(
+    className: String?,
+    methodName: String?,
+    displayName: String,
+    taskPath: String? = null,
+): String {
+    val testKey = if (!className.isNullOrBlank() && !methodName.isNullOrBlank()) {
         "$className|$methodName"
     } else {
         displayName
     }
+    return if (taskPath.isNullOrBlank()) testKey else "$taskPath|$testKey"
+}
 
 internal fun FailedTestSnapshot.identityKey(): String =
-    identityKey(className, methodName, displayName)
+    identityKey(className, methodName, displayName, taskPath)

@@ -41,6 +41,7 @@ internal object DiskBuildProgress {
                 event.displayName,
                 recordTestFailure = event.eventType != ProgressEventTypes.TEST_FAIL ||
                     FailedTestSnapshots.isReportableFailure(event.toFailedTestSnapshot()),
+                taskPath = event.testDetails?.taskPath,
             )
         }
         val outcomes = FailedTestSnapshots.foldOutcomes(recentEvents)
