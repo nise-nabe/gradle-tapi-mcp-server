@@ -177,9 +177,10 @@ class McpBuildRecorderSupport {
     }
 
     static String terminalStatusFromFailure(String failureClassName, String failureMessage) {
-        if (failureClassName?.contains("BuildCancelled") ||
-            failureClassName?.contains("CancellationException") ||
-            (failureMessage?.toLowerCase()?.contains("cancel") ?: false)) {
+        // Match Gradle's cancellation signal used by cancellationMessage / Kotlin
+        // BuildFailureClassifier: BuildCancelledException, or a message that starts
+        // with "Build cancelled". A failure that merely mentions cancel is failed.
+        if (failureClassName?.contains("BuildCancelled") || isCancellationMessage(failureMessage)) {
             return "cancelled"
         }
         return "failed"
