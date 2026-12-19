@@ -1294,6 +1294,48 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus reports a configuration-cache task as running when disk events have start without finish`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-running-start-without-finish"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                taskNames = listOf("build"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:00:01Z","type":"TASK_START","displayName":":app:compileJava"}
+            {"ts":"2026-06-14T10:00:02Z","type":"TASK_SUCCESS","displayName":":app:compileJava"}
+            {"ts":"2026-06-14T10:00:03Z","type":"TASK_START","displayName":":app:compileKotlin"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(
+            projectDir,
+            buildId,
+            OutputLimitOptions(),
+            ProgressResponseOptions(includeProgress = true),
+        ).shouldNotBeNull()
+
+        status["status"] shouldBe "running"
+        status["statusSource"] shouldBe "disk"
+        status["progressAvailable"] shouldBe true
+        val progress = status["progress"] as Map<*, *>
+        progress["runningTasks"] shouldBe listOf(":app:compileKotlin")
+        progress["runningTaskCount"] shouldBe 1
+        progress["completedTasks"] shouldBe listOf(":app:compileJava")
+        progress["completedTaskCount"] shouldBe 1
+    }
+
+    @Test
     fun `loadStatus restores CC test failures and problems from task events and gradle-failures without mcp-result`(
         @TempDir projectDir: File,
     ) {

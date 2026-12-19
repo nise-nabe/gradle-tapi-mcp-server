@@ -24,6 +24,10 @@ class McpConfigurationCacheInitScriptTest {
         script shouldContain "writeGradleFailures"
         script shouldContain "recordTestOutcomes"
         script shouldContain "recordProblems"
+        script shouldContain "\"TASK_START\""
+        script shouldContain "\"TEST_START\""
+        script shouldContain "recordTaskStart"
+        script shouldContain "attachTestListener"
     }
 
     private fun readConfigurationCacheInitScript(): String =

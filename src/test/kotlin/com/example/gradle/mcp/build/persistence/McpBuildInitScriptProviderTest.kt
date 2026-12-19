@@ -58,7 +58,10 @@ class McpBuildInitScriptProviderTest {
         script shouldContain "readProblemsReportBaseline"
         script shouldContain "currentProblemsReportFiles"
         script shouldContain "problems-report-recovered"
-        script shouldNotContain "addTestListener"
+        script shouldContain "\"TASK_START\""
+        script shouldContain "\"TEST_START\""
+        script shouldContain "recordTaskStart"
+        script shouldContain "addTestListener"
     }
 
     @Test

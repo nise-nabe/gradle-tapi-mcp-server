@@ -209,4 +209,23 @@ class McpConfigurationCacheRecorderFailuresTest {
             .invoke(null, "org.opentest4j.MultipleFailuresError")
         failureType shouldBe "assertion"
     }
+
+    @Test
+    fun `treats JUnit XML method names with parentheses as the same test`() {
+        val listenerKey = supportClass.getMethod(
+            "testOutcomeKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, "com.example.FooTest", "bar", "com.example.FooTest.bar")
+        val xmlKey = supportClass.getMethod(
+            "testOutcomeKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, "com.example.FooTest", "bar()", "com.example.FooTest.bar()")
+
+        listenerKey shouldBe xmlKey
+        listenerKey shouldBe "com.example.FooTest|bar|com.example.FooTest.bar"
+    }
 }
