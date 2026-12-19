@@ -70,6 +70,7 @@ internal object PersistedBuildViewFactory {
             progress = attachPersistedProblems(
                 progress = progressFromEvents
                     ?: mergeEventDerivedProgress(progressFromMcp, artifacts, events, status),
+                artifacts = artifacts,
                 gradleFailures = artifacts.gradleFailures,
                 mcpResult = artifacts.mcpResult,
                 status = status,
@@ -135,14 +136,18 @@ internal object PersistedBuildViewFactory {
 
     private fun attachPersistedProblems(
         progress: BuildProgressSnapshot?,
+        artifacts: PersistedBuildArtifacts,
         gradleFailures: GradleBuildFailures?,
         mcpResult: McpBuildResult?,
         status: String,
         isRunning: Boolean,
     ): BuildProgressSnapshot? {
         val persistedProblems = ProblemsSerializer.mergedDistinct(
-            gradleFailures?.problems.orEmpty(),
-            mcpResult?.problems.orEmpty(),
+            ProblemsSerializer.mergedDistinct(
+                gradleFailures?.problems.orEmpty(),
+                mcpResult?.problems.orEmpty(),
+            ),
+            GradleProblemsReportReader.problemsForFailedCompile(artifacts, status, isRunning),
         )
         if (persistedProblems.isEmpty()) {
             return progress
@@ -237,6 +242,7 @@ internal object PersistedBuildViewFactory {
             failedTestNames = FailedTestSnapshots.qualifiedNames(outcomes.failedTests),
             recentEvents = fromEvents.recentEvents,
             totalEventCount = maxOf(base.totalEventCount, fromEvents.totalEventCount),
+            problems = ProblemsSerializer.mergedDistinct(base.problems, fromEvents.problems),
             failedTests = outcomes.failedTests,
             flakyTests = outcomes.flakyTests,
         )

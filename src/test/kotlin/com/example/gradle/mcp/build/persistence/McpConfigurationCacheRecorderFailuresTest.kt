@@ -37,7 +37,7 @@ class McpConfigurationCacheRecorderFailuresTest {
             """
             <?xml version="1.0" encoding="UTF-8"?>
             <testsuite name="com.example.FooTest" tests="1" failures="1">
-              <testcase name="bar" classname="com.example.FooTest">
+              <testcase name="bar()" classname="com.example.FooTest">
                 <failure message="expected:&lt;1&gt; but was:&lt;0&gt;" type="org.opentest4j.AssertionFailedError">stack</failure>
               </testcase>
             </testsuite>
@@ -51,7 +51,7 @@ class McpConfigurationCacheRecorderFailuresTest {
         outcomes shouldHaveSize 1
         outcomes.single()["result"] shouldBe "failed"
         outcomes.single()["className"] shouldBe "com.example.FooTest"
-        outcomes.single()["methodName"] shouldBe "bar"
+        outcomes.single()["methodName"] shouldBe "bar()"
         outcomes.single()["failureType"] shouldBe "assertion"
         outcomes.single()["exceptionType"] shouldBe "org.opentest4j.AssertionFailedError"
     }
@@ -66,10 +66,68 @@ class McpConfigurationCacheRecorderFailuresTest {
             "testResultXmlFiles",
             File::class.java,
             String::class.java,
-            Long::class.javaPrimitiveType,
+            Long::class.javaObjectType,
         ).invoke(null, projectDir, ":app:test", 0L) as List<File>
 
         files.map { it.name } shouldBe listOf("TEST-com.example.FooTest.xml")
+    }
+
+    @Test
+    fun `ignores stale test XML and problems reports from a previous build`(@TempDir projectDir: File) {
+        val xmlDir = File(projectDir, "app/build/test-results/test").apply { mkdirs() }
+        val xml = File(xmlDir, "TEST-com.example.FooTest.xml").apply { writeText("<testsuite/>") }
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        val report = File(reportDir, "problems-report.html").apply { writeText("<html></html>") }
+        xml.setLastModified(1_000L)
+        report.setLastModified(1_000L)
+
+        @Suppress("UNCHECKED_CAST")
+        val xmlFiles = supportClass.getMethod(
+            "testResultXmlFiles",
+            File::class.java,
+            String::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, ":app:test", 2_000L) as List<File>
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "problemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, 2_000L) as List<File>
+        @Suppress("UNCHECKED_CAST")
+        val missingStartXml = supportClass.getMethod(
+            "allTestResultXmlFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+        ).invoke(null, projectDir, null) as List<File>
+
+        xmlFiles.shouldHaveSize(0)
+        reports.shouldHaveSize(0)
+        missingStartXml.shouldHaveSize(0)
+    }
+
+    @Test
+    fun `ignores a problems report that was not rewritten after the build baseline`(@TempDir projectDir: File) {
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        val report = File(reportDir, "problems-report.html").apply { writeText("<html></html>") }
+        report.setLastModified(5_000L)
+        val recordDir = File(projectDir, "record").apply { mkdirs() }
+        File(recordDir, "problems-report-baseline.json").writeText(
+            """{"${report.canonicalPath.replace("\\", "\\\\")}":5000}""",
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val baseline = supportClass.getMethod("readProblemsReportBaseline", String::class.java)
+            .invoke(null, recordDir.absolutePath) as Map<String, Any?>
+        @Suppress("UNCHECKED_CAST")
+        val reports = supportClass.getMethod(
+            "problemsReportFiles",
+            File::class.java,
+            Long::class.javaObjectType,
+            Map::class.java,
+        ).invoke(null, projectDir, 1_000L, baseline) as List<File>
+
+        reports.shouldHaveSize(0)
     }
 
     @Test

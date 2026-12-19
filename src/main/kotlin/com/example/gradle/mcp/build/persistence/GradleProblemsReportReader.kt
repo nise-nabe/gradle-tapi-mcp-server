@@ -1,0 +1,174 @@
+package com.example.gradle.mcp.build.persistence
+
+import com.example.gradle.mcp.build.BuildProblemSnapshot
+import com.example.gradle.mcp.build.ProblemLocationSnapshot
+import com.example.gradle.mcp.protocol.mcpJson
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import java.io.File
+import java.time.Instant
+
+/**
+ * Reads Gradle's HTML problems report when the configuration-cache recorder
+ * could not snapshot diagnostics before the build process exited.
+ */
+internal object GradleProblemsReportReader {
+    private val diagnosticsScript =
+        Regex(
+            """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
+        )
+    private val skippedDirectoryNames = setOf(".gradle", ".git", "node_modules", ".idea")
+
+    fun problemsForFailedCompile(
+        artifacts: PersistedBuildArtifacts,
+        status: String,
+        isRunning: Boolean,
+    ): List<BuildProblemSnapshot> {
+        if (status != "failed" && !isRunning) {
+            return emptyList()
+        }
+        if (!hasFailedCompileTask(artifacts.events)) {
+            return emptyList()
+        }
+        val projectDirectory = projectDirectory(artifacts.recordDir) ?: return emptyList()
+        val startedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.startedAt) ?: return emptyList()
+        val baseline = readBaseline(artifacts.recordDir)
+        return reportFiles(projectDirectory, startedAtMillis, baseline)
+            .flatMap { readProblems(it) }
+    }
+
+    internal fun hasFailedCompileTask(events: List<DiskBuildEvent>): Boolean =
+        events.any { event ->
+            event.eventType == "TASK_FAIL" &&
+                event.displayName.contains("compile", ignoreCase = true)
+        }
+
+    internal fun projectDirectory(recordDir: File): File? {
+        val recordsRoot = recordDir.parentFile ?: return null
+        val gradleDir = recordsRoot.parentFile ?: return null
+        return gradleDir.parentFile
+    }
+
+    internal fun reportFiles(
+        projectDirectory: File,
+        startedAtMillis: Long,
+        baseline: Map<String, Long>,
+    ): List<File> {
+        val found = mutableListOf<File>()
+        search(projectDirectory, found, startedAtMillis, baseline, 0)
+        return found
+    }
+
+    internal fun readProblems(reportFile: File): List<BuildProblemSnapshot> {
+        if (!reportFile.isFile) {
+            return emptyList()
+        }
+        return runCatching {
+            val html = reportFile.readText()
+            val payload = diagnosticsScript.find(html)?.groupValues?.get(1) ?: return emptyList()
+            val parsed = mcpJson.parseToJsonElement(payload)
+            val diagnostics = parsed as? JsonArray ?: return emptyList()
+            diagnostics.mapNotNull { element ->
+                (element as? JsonObject)?.let(::snapshotFromDiagnostic)
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun search(
+        dir: File,
+        found: MutableList<File>,
+        startedAtMillis: Long,
+        baseline: Map<String, Long>,
+        depth: Int,
+    ) {
+        if (!dir.isDirectory || depth > 8 || dir.name in skippedDirectoryNames) {
+            return
+        }
+        val report = File(dir, "build/reports/problems/problems-report.html")
+        if (isCurrentBuildReport(report, startedAtMillis, baseline)) {
+            found.add(report)
+        }
+        dir.listFiles()?.forEach { child ->
+            if (child.isDirectory && child.name != "build") {
+                search(child, found, startedAtMillis, baseline, depth + 1)
+            }
+        }
+    }
+
+    private fun isCurrentBuildReport(
+        report: File,
+        startedAtMillis: Long,
+        baseline: Map<String, Long>,
+    ): Boolean {
+        if (!report.isFile || report.lastModified() < startedAtMillis) {
+            return false
+        }
+        val previous = baseline[report.canonicalPath] ?: return true
+        return report.lastModified() > previous
+    }
+
+    private fun readBaseline(recordDir: File): Map<String, Long> {
+        val file = File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE)
+        if (!file.isFile) {
+            return emptyMap()
+        }
+        return runCatching {
+            val parsed = mcpJson.parseToJsonElement(file.readText()) as? JsonObject ?: return emptyMap()
+            parsed.mapNotNull { (path, value) ->
+                val millis = (value as? JsonPrimitive)?.longOrNull
+                    ?: (value as? JsonPrimitive)?.contentOrNull?.toLongOrNull()
+                if (millis == null) null else path to millis
+            }.toMap()
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun parseStartedAtMillis(startedAt: String?): Long? =
+        startedAt?.let { runCatching { Instant.parse(it).toEpochMilli() }.getOrNull() }
+
+    private fun snapshotFromDiagnostic(diagnostic: JsonObject): BuildProblemSnapshot? {
+        val ids = diagnostic["problemId"] as? JsonArray
+        val names = ids.orEmpty().mapNotNull { item ->
+            when (item) {
+                is JsonObject -> item.string("displayName") ?: item.string("name")
+                is JsonPrimitive -> item.contentOrNull
+                else -> null
+            }?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val label = names.lastOrNull()
+            ?: diagnostic.string("contextualLabel")
+            ?: diagnostic.string("problemDetails")
+            ?: return null
+        val locations = (diagnostic["locations"] as? JsonArray).orEmpty().mapNotNull { item ->
+            val location = item as? JsonObject ?: return@mapNotNull null
+            val path = location.string("path") ?: return@mapNotNull null
+            ProblemLocationSnapshot(
+                path = path,
+                line = location.int("line")?.takeIf { it > 0 },
+                column = location.int("column")?.takeIf { it > 0 },
+            )
+        }
+        val solutions = (diagnostic["solutions"] as? JsonArray).orEmpty().mapNotNull { item ->
+            (item as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        }
+        return BuildProblemSnapshot(
+            label = label,
+            groupPath = names.dropLast(1),
+            details = diagnostic.string("problemDetails"),
+            severity = diagnostic.string("severity")?.lowercase(),
+            solutions = solutions,
+            contextualLabel = diagnostic.string("contextualLabel"),
+            originLocations = locations,
+        )
+    }
+
+    private fun JsonObject.string(key: String): String? =
+        (this[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+
+    private fun JsonObject.int(key: String): Int? =
+        (this[key] as? JsonPrimitive)?.intOrNull
+
+}

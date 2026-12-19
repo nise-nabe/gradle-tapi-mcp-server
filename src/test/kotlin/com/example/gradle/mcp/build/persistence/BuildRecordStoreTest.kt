@@ -1467,6 +1467,110 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus keeps PROBLEM events when mcp-result is the terminal source`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "mcp-terminal-with-problem-events"
+        val recordDir = store.recordDirectory(projectDir, buildId).shouldNotBeNull()
+        recordDir.mkdirs()
+        val staleFinishedInstant = Instant.now().minusSeconds(120)
+        val preFinalizeEventTs = staleFinishedInstant.minusSeconds(30).toString()
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"$preFinalizeEventTs","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"$preFinalizeEventTs","type":"PROBLEM","displayName":":compileJava","label":"Cannot find symbol","details":"cannot find symbol","severity":"error"}
+            """.trimIndent() + "\n",
+        )
+        Files.setLastModifiedTime(
+            File(recordDir, McpBuildRecordPaths.EVENTS_FILE).toPath(),
+            FileTime.from(staleFinishedInstant.minusSeconds(30)),
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tasks",
+                tasks = listOf("compileJava"),
+                finishedAt = staleFinishedInstant.toString(),
+                status = "failed",
+                outcome = "FAILED",
+                error = "Compilation failed",
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
+        }
+    }
+
+    @Test
+    fun `loadStatus restores compile problems from a late problems report without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-late-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileJava'.",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"Compilation","displayName":"Compilation"},{"name":"Java","displayName":"Java"},{"name":"Cannot find symbol","displayName":"Cannot find symbol"}],"severity":"ERROR","problemDetails":"cannot find symbol","contextualLabel":"cannot find symbol","solutions":["Fix the missing symbol"],"locations":[{"path":"src/main/java/com/example/Broken.java","line":2,"column":27}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Cannot find symbol"
+            problem["details"] shouldBe "cannot find symbol"
+            problem["severity"] shouldBe "error"
+        }
+    }
+
+    @Test
     fun `loadArtifacts restores stdout total chars from mcp result`(@TempDir projectDir: File) {
         val buildId = "truncated-stdout"
         val recordDir = store.recordDirectory(projectDir, buildId).shouldNotBeNull()
