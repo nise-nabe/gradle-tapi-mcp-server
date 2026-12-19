@@ -155,6 +155,36 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `reads Kotlin compiler errors from the Gradle problems report`(@TempDir tempDir: File) {
+        val report = File(tempDir, "problems-report.html")
+        report.writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[{"path":"src/main/kotlin/com/example/Broken.kt","line":2,"column":16},{"taskPath":":compileKotlin"}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val problems = supportClass.getMethod("readProblemsFromReport", File::class.java)
+            .invoke(null, report) as List<Map<String, Any?>>
+
+        problems shouldHaveSize 1
+        problems.single()["label"] shouldBe "Kotlin compiler: UNRESOLVED_REFERENCE"
+        problems.single()["details"] shouldBe "Unresolved reference 'missingSymbol'."
+        problems.single()["severity"] shouldBe "error"
+        problems.single()["groupPath"] shouldBe listOf("Kotlin", "Kotlin Compiler Error")
+        @Suppress("UNCHECKED_CAST")
+        val locations = problems.single()["originLocations"] as List<Map<String, Any?>>
+        locations shouldHaveSize 1
+        locations.single()["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
+        locations.single()["line"] shouldBe 2
+        locations.single()["column"] shouldBe 16
+    }
+
+    @Test
     fun `classifies MultipleFailuresError as an assertion failure`() {
         val failureType = supportClass.getMethod("testFailureTypeFromException", String::class.java)
             .invoke(null, "org.opentest4j.MultipleFailuresError")

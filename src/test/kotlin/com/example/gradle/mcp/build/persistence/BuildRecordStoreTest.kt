@@ -1574,6 +1574,60 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus restores Kotlin compiler problems from a late problems report without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-late-kotlin-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Execution failed for task ':compileKotlin'."}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[{"path":"src/main/kotlin/com/example/Broken.kt","line":2,"column":16}]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:01Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Kotlin compiler: UNRESOLVED_REFERENCE"
+            problem["details"] shouldBe "Unresolved reference 'missingSymbol'."
+            problem["severity"] shouldBe "error"
+            val location = ((problem["originLocations"] as List<*>).single() as Map<*, *>)
+            location["path"] shouldBe "src/main/kotlin/com/example/Broken.kt"
+            location["line"] shouldBe 2
+            location["column"] shouldBe 16
+        }
+        File(projectDir, ".gradle/mcp-builds/$buildId/${McpBuildRecordPaths.GRADLE_FAILURES_FILE}").isFile shouldBe true
+    }
+
+    @Test
     fun `loadStatus keeps recovered compile problems after a later report rewrite`(
         @TempDir projectDir: File,
     ) {
