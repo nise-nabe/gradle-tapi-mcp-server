@@ -2,6 +2,7 @@ package com.example.gradle.mcp.build.persistence
 
 import com.example.gradle.mcp.build.BuildKind
 import com.example.gradle.mcp.build.BuildProblemSnapshot
+import com.example.gradle.mcp.build.FailedTestSnapshot
 import com.example.gradle.mcp.build.ProgressEventTypes
 import com.example.gradle.mcp.build.TestRunSelection
 import com.example.gradle.mcp.build.BuildProgressTracker
@@ -1281,6 +1282,187 @@ class BuildRecordStoreTest {
             problem["details"] shouldBe "cannot find symbol"
             problem["severity"] shouldBe "error"
             problem["contextualLabel"] shouldBe "Task :app:broken"
+        }
+    }
+
+    @Test
+    fun `loadStatus restores CC test failures and problems from task events and gradle-failures without mcp-result`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-task-events-without-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.GRADLE_FAILURES_FILE,
+            encodeMcpJson(
+                GradleBuildFailures(
+                    testFailures = listOf(
+                        FailedTestSnapshot(
+                            className = "com.example.FooTest",
+                            methodName = "bar",
+                            displayName = "com.example.FooTest.bar",
+                            failureMessage = "expected:<1> but was:<0>",
+                            exceptionType = "org.opentest4j.AssertionFailedError",
+                            failureType = "assertion",
+                        ),
+                    ),
+                    problems = listOf(
+                        BuildProblemSnapshot(
+                            label = "Compilation failed",
+                            details = "cannot find symbol",
+                            severity = "error",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        status["statusSource"] shouldBe "disk"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["methodName"] shouldBe "bar"
+        failure["message"] shouldBe "expected:<1> but was:<0>"
+        failure["failureType"] shouldBe "assertion"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "cannot find symbol"
+        }
+    }
+
+    @Test
+    fun `loadStatus restores CC TEST_FAIL and PROBLEM events without mcp-result`(@TempDir projectDir: File) {
+        val buildId = "cc-events-without-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:01:01Z","type":"TEST_FAIL","displayName":"com.example.FooTest.bar","outcome":"boom","className":"com.example.FooTest","methodName":"bar","failureMessage":"boom","exceptionType":"java.lang.AssertionError","failureType":"assertion"}
+            {"ts":"2026-06-14T10:01:02Z","type":"PROBLEM","displayName":":compileJava","label":"Compilation failed","details":"cannot find symbol","severity":"error"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["message"] shouldBe "boom"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "cannot find symbol"
+            problem["severity"] shouldBe "error"
+        }
+    }
+
+    @Test
+    fun `loadStatus merges mcp-result testFailures when configuration-cache events have only tasks`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-task-events-with-mcp-result"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "There were failing tests",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":test","outcome":"There were failing tests"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        store.writeMcpResultToDisk(
+            projectDir,
+            mcpBuildResult(
+                buildId = buildId,
+                projectDirectory = projectDir.absolutePath,
+                kind = "tests",
+                tasks = listOf("test"),
+                testClasses = listOf("com.example.FooTest"),
+                status = "failed",
+                outcome = "FAILED",
+                error = "There were failing tests",
+            ).copy(
+                testFailures = listOf(
+                    FailedTestSnapshot(
+                        className = "com.example.FooTest",
+                        methodName = "bar",
+                        displayName = "com.example.FooTest.bar",
+                        failureMessage = "from mcp",
+                        exceptionType = "junit.framework.AssertionFailedError",
+                        failureType = "assertion",
+                    ),
+                ),
+                failedTestCount = 1,
+                failedTestNames = listOf("com.example.FooTest.bar"),
+                problems = listOf(
+                    BuildProblemSnapshot(
+                        label = "Compilation failed",
+                        details = "cannot find symbol",
+                        severity = "error",
+                    ),
+                ),
+            ),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        val failure = (status["testFailures"] as List<*>).single() as Map<*, *>
+        failure["className"] shouldBe "com.example.FooTest"
+        failure["methodName"] shouldBe "bar"
+        failure["message"] shouldBe "from mcp"
+        failure["failureType"] shouldBe "assertion"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
         }
     }
 
