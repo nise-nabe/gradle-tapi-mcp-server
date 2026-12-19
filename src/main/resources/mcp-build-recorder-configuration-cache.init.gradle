@@ -4,6 +4,10 @@ import org.gradle.api.flow.FlowProviders
 import org.gradle.api.flow.FlowScope
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.build.event.BuildEventsListenerRegistry
@@ -120,6 +124,24 @@ class McpBuildRecorderSupport {
             java.nio.file.Files.deleteIfExists(tmp)
             target.withWriter('UTF-8') { writer -> writer.write(json) }
         }
+    }
+
+    static String testOutcomeKey(String className, String methodName, String displayName) {
+        return "${className ?: ''}|${normalizeTestMethodName(methodName)}|${normalizeTestDisplayName(displayName)}"
+    }
+
+    static String normalizeTestMethodName(String methodName) {
+        if (methodName == null) {
+            return ''
+        }
+        return methodName.endsWith('()') ? methodName.substring(0, methodName.length() - 2) : methodName
+    }
+
+    static String normalizeTestDisplayName(String displayName) {
+        if (displayName == null) {
+            return ''
+        }
+        return displayName.endsWith('()') ? displayName.substring(0, displayName.length() - 2) : displayName
     }
 
     static String testFailureTypeFromException(String exceptionType) {
@@ -761,7 +783,11 @@ class McpBuildRecorderSupport {
         def merged = []
         def seen = new LinkedHashSet<String>()
         ((existing ?: []) + (additions ?: [])).each { failure ->
-            def key = "${failure?.className ?: ''}|${failure?.methodName ?: ''}|${failure?.displayName ?: ''}"
+            def key = testOutcomeKey(
+                failure?.className as String,
+                failure?.methodName as String,
+                failure?.displayName as String,
+            )
             if (seen.add(key)) {
                 merged.add(failure)
             }
@@ -963,8 +989,106 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
+    void recordTaskStart(String taskPath) {
+        try {
+            startHeartbeatIfNeeded()
+            appendEvent([
+                ts          : java.time.Instant.now().toString(),
+                type        : "TASK_START",
+                displayName : taskPath,
+            ])
+        } catch (Exception ignored) {
+        }
+    }
+
+    void attachTestListener(Test task) {
+        def recorder = this
+        task.addTestListener(new TestListener() {
+            @Override
+            void beforeSuite(TestDescriptor descriptor) {}
+
+            @Override
+            void afterSuite(TestDescriptor descriptor, TestResult result) {}
+
+            @Override
+            void beforeTest(TestDescriptor descriptor) {
+                recorder.recordTestStart(descriptor)
+            }
+
+            @Override
+            void afterTest(TestDescriptor descriptor, TestResult result) {
+                recorder.recordTestFinish(descriptor, result)
+            }
+        })
+    }
+
+    void recordTestStart(TestDescriptor descriptor) {
+        try {
+            startHeartbeatIfNeeded()
+            def className = descriptor.className
+            def methodName = descriptor.name
+            appendEvent([
+                ts          : java.time.Instant.now().toString(),
+                type        : "TEST_START",
+                displayName : testDisplayName(className, methodName),
+                className   : className,
+                methodName  : methodName,
+            ])
+        } catch (Exception ignored) {
+        }
+    }
+
+    void recordTestFinish(TestDescriptor descriptor, TestResult result) {
+        try {
+            def className = descriptor.className
+            def methodName = descriptor.name
+            def displayName = testDisplayName(className, methodName)
+            if (result.resultType == TestResult.ResultType.FAILURE) {
+                def exception = result.exception
+                recordTestOutcome([
+                    result         : 'failed',
+                    className      : className,
+                    methodName     : methodName,
+                    displayName    : displayName,
+                    failureMessage : exception?.message,
+                    exceptionType  : exception?.class?.name,
+                    failureType    : McpBuildRecorderSupport.testFailureTypeFromException(exception?.class?.name),
+                ], true)
+                return
+            }
+            if (result.resultType == TestResult.ResultType.SKIPPED) {
+                def key = McpBuildRecorderSupport.testOutcomeKey(className, methodName, displayName)
+                if (recordedTestKeys.add("skip:${key}")) {
+                    appendEvent([
+                        ts          : java.time.Instant.now().toString(),
+                        type        : "TEST_SKIP",
+                        displayName : displayName,
+                        className   : className,
+                        methodName  : methodName,
+                    ])
+                }
+                return
+            }
+            recordTestOutcome([
+                result      : 'succeeded',
+                className   : className,
+                methodName  : methodName,
+                displayName : displayName,
+            ], false)
+        } catch (Exception ignored) {
+        }
+    }
+
+    static String testDisplayName(String className, String methodName) {
+        [className, methodName].findAll { it }.join('.')
+    }
+
     void recordTestOutcome(Map outcome, boolean taskFailed) {
-        def key = "${outcome.className ?: ''}|${outcome.methodName ?: ''}|${outcome.displayName ?: ''}"
+        def key = McpBuildRecorderSupport.testOutcomeKey(
+            outcome.className as String,
+            outcome.methodName as String,
+            outcome.displayName as String,
+        )
         if (outcome.result == 'failed') {
             if (!recordedTestKeys.add("fail:${key}")) {
                 return
@@ -1105,13 +1229,34 @@ abstract class McpBuildFinalizeFlowAction implements FlowAction<McpBuildFinalize
     }
 }
 
-gradle.projectsLoaded {
-    def listenerProvider = gradle.sharedServices.registerIfAbsent(
-        "mcpConfigurationCacheRecorder",
-        McpConfigurationCacheRecorderService,
-    ) { spec ->
-        spec.parameters.launcherMetadataPath.set(gradle.ext.mcpLauncherMetadataPath)
+def listenerProvider = gradle.sharedServices.registerIfAbsent(
+    "mcpConfigurationCacheRecorder",
+    McpConfigurationCacheRecorderService,
+) { spec ->
+    spec.parameters.launcherMetadataPath.set(gradle.ext.mcpLauncherMetadataPath)
+}
+
+// Configuration Cache delivers only TaskFinishEvent through
+// BuildEventsListenerRegistry. Record starts from cache-safe task actions so
+// disk progress can reconstruct tasks that have started and not finished.
+gradle.beforeProject { project ->
+    project.tasks.configureEach { task ->
+        task.usesService(listenerProvider)
+        def recordedPath = task.path
+        task.doFirst { executed ->
+            try {
+                def recorder = listenerProvider.get()
+                recorder.recordTaskStart(recordedPath)
+                if (executed instanceof Test) {
+                    recorder.attachTestListener(executed)
+                }
+            } catch (Exception ignored) {
+            }
+        }
     }
+}
+
+gradle.projectsLoaded {
     gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
     listenerProvider.get().startHeartbeatIfNeeded()
 
