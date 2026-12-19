@@ -66,15 +66,19 @@ internal object PersistedBuildViewFactory {
         } else {
             null
         }
-        val progress = mergeMcpTestOutcomes(
+        val progress = mergePersistedTestOutcomes(
             progress = attachPersistedProblems(
                 progress = progressFromEvents
                     ?: mergeEventDerivedProgress(progressFromMcp, artifacts, events, status),
+                gradleFailures = artifacts.gradleFailures,
                 mcpResult = artifacts.mcpResult,
                 status = status,
                 isRunning = isRunning,
             ),
+            gradleFailures = artifacts.gradleFailures,
             mcpResult = artifacts.mcpResult,
+            status = status,
+            isRunning = isRunning,
         )
         val progressAvailable = progress != null
         val rawError = BuildPersistenceContract.resolveError(
@@ -131,11 +135,15 @@ internal object PersistedBuildViewFactory {
 
     private fun attachPersistedProblems(
         progress: BuildProgressSnapshot?,
+        gradleFailures: GradleBuildFailures?,
         mcpResult: McpBuildResult?,
         status: String,
         isRunning: Boolean,
     ): BuildProgressSnapshot? {
-        val persistedProblems = mcpResult?.problems.orEmpty()
+        val persistedProblems = ProblemsSerializer.mergedDistinct(
+            gradleFailures?.problems.orEmpty(),
+            mcpResult?.problems.orEmpty(),
+        )
         if (persistedProblems.isEmpty()) {
             return progress
         }
@@ -151,27 +159,35 @@ internal object PersistedBuildViewFactory {
         if (isRunning) {
             return null
         }
-        return mcpResult?.let { mcp ->
-            BuildProgressSnapshot(
-                status = status,
-                currentOperation = null,
-                completedTaskCount = 0,
-                runningTaskCount = 0,
-                failedTaskCount = mcp.failedTaskCount,
-                failedGradleTaskCount = mcp.failedGradleTaskCount,
-                failedTestCount = mcp.failedTestCount,
-                completedTasks = emptyList(),
-                runningTasks = emptyList(),
-                failedTasks = mcp.failedTasks,
-                failedGradleTasks = mcp.failedGradleTasks,
-                failedTestNames = mcp.failedTestNames,
-                recentEvents = emptyList(),
-                totalEventCount = 0,
-                problems = persistedProblems,
-                failedTests = mcp.testFailures,
-                flakyTests = mcp.flakyTests,
-            )
-        }
+        val failedTests = FailedTestSnapshots.mergeOutcomes(
+            failedLists = listOf(
+                gradleFailures?.testFailures.orEmpty(),
+                mcpResult?.testFailures.orEmpty(),
+            ),
+            flakyLists = listOf(
+                gradleFailures?.flakyTests.orEmpty(),
+                mcpResult?.flakyTests.orEmpty(),
+            ),
+        )
+        return BuildProgressSnapshot(
+            status = status,
+            currentOperation = null,
+            completedTaskCount = 0,
+            runningTaskCount = 0,
+            failedTaskCount = mcpResult?.failedTaskCount ?: 0,
+            failedGradleTaskCount = mcpResult?.failedGradleTaskCount ?: 0,
+            failedTestCount = failedTests.failedTests.size,
+            completedTasks = emptyList(),
+            runningTasks = emptyList(),
+            failedTasks = mcpResult?.failedTasks.orEmpty(),
+            failedGradleTasks = mcpResult?.failedGradleTasks.orEmpty(),
+            failedTestNames = FailedTestSnapshots.qualifiedNames(failedTests.failedTests),
+            recentEvents = emptyList(),
+            totalEventCount = 0,
+            problems = persistedProblems,
+            failedTests = failedTests.failedTests,
+            flakyTests = failedTests.flakyTests,
+        )
     }
 
     private fun diskProgressFromEvents(
@@ -228,22 +244,69 @@ internal object PersistedBuildViewFactory {
 
     /**
      * Gradle-terminal progress is built from `events.ndjson`, which older recorders wrote
-     * without `failureType`. `mcp-result.json` already has the Tooling API classification.
-     * Merge so a missing event field does not drop it.
+     * without `failureType`. `gradle-failures.json` and `mcp-result.json` already have the
+     * Tooling API classification. Merge so a missing event field does not drop it.
      */
-    private fun mergeMcpTestOutcomes(
+    private fun mergePersistedTestOutcomes(
         progress: BuildProgressSnapshot?,
+        gradleFailures: GradleBuildFailures?,
         mcpResult: McpBuildResult?,
+        status: String,
+        isRunning: Boolean,
     ): BuildProgressSnapshot? {
-        if (progress == null || mcpResult == null) {
+        val persistedFailed = gradleFailures?.testFailures.orEmpty() + mcpResult?.testFailures.orEmpty()
+        val persistedFlaky = gradleFailures?.flakyTests.orEmpty() + mcpResult?.flakyTests.orEmpty()
+        if (persistedFailed.isEmpty() && persistedFlaky.isEmpty()) {
             return progress
         }
-        if (mcpResult.testFailures.isEmpty() && mcpResult.flakyTests.isEmpty()) {
-            return progress
+        if (progress == null) {
+            if (isRunning) {
+                return null
+            }
+            val outcomes = FailedTestSnapshots.mergeOutcomes(
+                failedLists = listOf(
+                    gradleFailures?.testFailures.orEmpty(),
+                    mcpResult?.testFailures.orEmpty(),
+                ),
+                flakyLists = listOf(
+                    gradleFailures?.flakyTests.orEmpty(),
+                    mcpResult?.flakyTests.orEmpty(),
+                ),
+            )
+            return BuildProgressSnapshot(
+                status = status,
+                currentOperation = null,
+                completedTaskCount = 0,
+                runningTaskCount = 0,
+                failedTaskCount = mcpResult?.failedTaskCount ?: 0,
+                failedGradleTaskCount = mcpResult?.failedGradleTaskCount ?: 0,
+                failedTestCount = outcomes.failedTests.size,
+                completedTasks = emptyList(),
+                runningTasks = emptyList(),
+                failedTasks = mcpResult?.failedTasks.orEmpty(),
+                failedGradleTasks = mcpResult?.failedGradleTasks.orEmpty(),
+                failedTestNames = FailedTestSnapshots.qualifiedNames(outcomes.failedTests),
+                recentEvents = emptyList(),
+                totalEventCount = 0,
+                problems = ProblemsSerializer.mergedDistinct(
+                    gradleFailures?.problems.orEmpty(),
+                    mcpResult?.problems.orEmpty(),
+                ),
+                failedTests = outcomes.failedTests,
+                flakyTests = outcomes.flakyTests,
+            )
         }
         val outcomes = FailedTestSnapshots.mergeOutcomes(
-            failedLists = listOf(mcpResult.testFailures, progress.failedTests),
-            flakyLists = listOf(mcpResult.flakyTests, progress.flakyTests),
+            failedLists = listOf(
+                mcpResult?.testFailures.orEmpty(),
+                gradleFailures?.testFailures.orEmpty(),
+                progress.failedTests,
+            ),
+            flakyLists = listOf(
+                mcpResult?.flakyTests.orEmpty(),
+                gradleFailures?.flakyTests.orEmpty(),
+                progress.flakyTests,
+            ),
         )
         if (outcomes.failedTests == progress.failedTests && outcomes.flakyTests == progress.flakyTests) {
             return progress

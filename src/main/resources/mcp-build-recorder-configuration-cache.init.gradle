@@ -82,6 +82,321 @@ class McpBuildRecorderSupport {
         APPEND_EVENT_LOCKS.remove(dirPath)
     }
 
+    static Map readGradleFailures(String dirPath) {
+        def file = new File(dirPath, "gradle-failures.json")
+        if (!file.isFile()) {
+            return [:]
+        }
+        try {
+            return new groovy.json.JsonSlurper().parse(file) as Map
+        } catch (ignored) {
+            return [:]
+        }
+    }
+
+    static void writeGradleFailures(String dirPath, Map data) {
+        def target = new File(dirPath, "gradle-failures.json")
+        target.parentFile.mkdirs()
+        def json = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(data))
+        def tmp = java.nio.file.Files.createTempFile(target.parentFile.toPath(), "gradle-failures-", ".tmp")
+        try {
+            java.nio.file.Files.write(tmp, json.getBytes('UTF-8'))
+            try {
+                java.nio.file.Files.move(tmp, target.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                java.nio.file.Files.move(tmp, target.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            }
+        } catch (Exception ignored) {
+            java.nio.file.Files.deleteIfExists(tmp)
+            target.withWriter('UTF-8') { writer -> writer.write(json) }
+        }
+    }
+
+    static String testFailureTypeFromException(String exceptionType) {
+        if (exceptionType == null || exceptionType.trim().isEmpty()) {
+            return null
+        }
+        def simpleName = exceptionType.tokenize('.').last()
+        if (simpleName.endsWith("AssertionError") || simpleName.endsWith("AssertionFailedError") ||
+            simpleName.endsWith("ComparisonFailure")) {
+            return "assertion"
+        }
+        return "framework"
+    }
+
+    static List<File> testResultXmlFiles(File projectDirectory, String taskPath, long notBeforeMillis) {
+        def found = []
+        if (projectDirectory == null || taskPath == null) {
+            return found
+        }
+        def taskName = taskPath.tokenize(':').last()
+        def moduleDir = moduleDirectoryForTask(projectDirectory, taskPath)
+        collectXmlFiles(new File(moduleDir, "build/test-results/${taskName}"), found, notBeforeMillis, 0)
+        if (found.isEmpty()) {
+            searchTestResultXml(moduleDir, taskName, found, notBeforeMillis, 0)
+        }
+        return found
+    }
+
+    static List<File> allTestResultXmlFiles(File projectDirectory, long notBeforeMillis) {
+        def found = []
+        if (projectDirectory == null) {
+            return found
+        }
+        searchTestResultXml(projectDirectory, null, found, notBeforeMillis, 0)
+        return found
+    }
+
+    static File moduleDirectoryForTask(File projectDirectory, String taskPath) {
+        def parts = taskPath.tokenize(':')
+        if (parts.size() <= 1) {
+            return projectDirectory
+        }
+        return new File(projectDirectory, parts[0..-2].join(File.separator))
+    }
+
+    static void searchTestResultXml(File dir, String taskName, List<File> found, long notBeforeMillis, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > 8) {
+            return
+        }
+        def name = dir.name
+        if (name in ['.gradle', '.git', 'node_modules', '.idea']) {
+            return
+        }
+        if (name == 'test-results') {
+            if (taskName == null) {
+                collectXmlFiles(dir, found, notBeforeMillis, 0)
+            } else {
+                collectXmlFiles(new File(dir, taskName), found, notBeforeMillis, 0)
+            }
+            return
+        }
+        dir.listFiles()?.each { child ->
+            if (child.isDirectory()) {
+                searchTestResultXml(child, taskName, found, notBeforeMillis, depth + 1)
+            }
+        }
+    }
+
+    static void collectXmlFiles(File dir, List<File> found, long notBeforeMillis, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > 4) {
+            return
+        }
+        dir.listFiles()?.each { child ->
+            if (child.isDirectory()) {
+                collectXmlFiles(child, found, notBeforeMillis, depth + 1)
+            } else if (child.name.endsWith('.xml') && (notBeforeMillis <= 0L || child.lastModified() >= notBeforeMillis)) {
+                found.add(child)
+            }
+        }
+    }
+
+    static List<Map> readTestOutcomes(File xmlFile) {
+        def outcomes = []
+        try {
+            def factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
+            factory.setNamespaceAware(false)
+            factory.setFeature('http://javax.xml.XMLConstants/feature/secure-processing', true)
+            factory.setFeature('http://apache.org/xml/features/disallow-doctype-decl', true)
+            def document = factory.newDocumentBuilder().parse(xmlFile)
+            collectTestCases(document.documentElement, outcomes)
+        } catch (Exception ignored) {
+        }
+        return outcomes
+    }
+
+    static void collectTestCases(def node, List<Map> outcomes) {
+        if (node == null) {
+            return
+        }
+        def children = node.childNodes
+        for (int i = 0; i < children.length; i++) {
+            def child = children.item(i)
+            if (child.nodeType != org.w3c.dom.Node.ELEMENT_NODE) {
+                continue
+            }
+            if (child.nodeName == 'testcase') {
+                def outcome = testCaseOutcome(child)
+                if (outcome != null) {
+                    outcomes.add(outcome)
+                }
+            } else {
+                collectTestCases(child, outcomes)
+            }
+        }
+    }
+
+    static Map testCaseOutcome(def testCase) {
+        def className = testCase.getAttribute('classname') ?: null
+        def methodName = testCase.getAttribute('name') ?: null
+        if ((className == null || className.isEmpty()) && (methodName == null || methodName.isEmpty())) {
+            return null
+        }
+        def failureNode = firstChildElement(testCase, 'failure') ?: firstChildElement(testCase, 'error')
+        def skipped = firstChildElement(testCase, 'skipped') != null
+        def displayName = [className, methodName].findAll { it }.join('.')
+        if (failureNode != null) {
+            def exceptionType = failureNode.getAttribute('type') ?: null
+            def message = failureNode.getAttribute('message') ?: failureNode.textContent
+            return [
+                result         : 'failed',
+                className      : className,
+                methodName     : methodName,
+                displayName    : displayName,
+                failureMessage : message,
+                exceptionType  : exceptionType,
+                failureType    : testFailureTypeFromException(exceptionType),
+            ]
+        }
+        return [
+            result      : skipped ? 'skipped' : 'succeeded',
+            className   : className,
+            methodName  : methodName,
+            displayName : displayName,
+        ]
+    }
+
+    static def firstChildElement(def node, String name) {
+        def children = node.childNodes
+        for (int i = 0; i < children.length; i++) {
+            def child = children.item(i)
+            if (child.nodeType == org.w3c.dom.Node.ELEMENT_NODE && child.nodeName == name) {
+                return child
+            }
+        }
+        return null
+    }
+
+    static void collectProblems(def failures, List<Map> into, Set seen = Collections.newSetFromMap(new IdentityHashMap())) {
+        for (def failure : failures ?: []) {
+            if (failure == null || !seen.add(failure)) {
+                continue
+            }
+            try {
+                failure.problems?.each { problem ->
+                    def snapshot = problemSnapshot(problem)
+                    if (snapshot != null) {
+                        into.add(snapshot)
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            collectProblems(failure.causes, into, seen)
+        }
+    }
+
+    static Map problemSnapshot(def problem) {
+        try {
+            def definition = problem?.definition
+            def id = definition?.id
+            def label = id?.name ?: id?.displayName
+            if (label == null || label.toString().trim().isEmpty()) {
+                return null
+            }
+            def groupPath = []
+            def group = id?.group
+            def depth = 0
+            while (group != null && depth < 32) {
+                if (group.name) {
+                    groupPath.add(group.name.toString())
+                }
+                group = group.parent
+                depth++
+            }
+            groupPath = groupPath.reverse()
+            def details = problem.details?.details
+            def contextualLabel = problem.contextualLabel?.contextualLabel
+            return [
+                label                 : label.toString(),
+                groupPath             : groupPath,
+                details               : details?.toString(),
+                severity              : severityName(definition?.severity),
+                solutions             : (problem.solutions ?: []).collect { it?.solution }.findAll { it },
+                contextualLabel       : contextualLabel?.toString(),
+                originLocations       : locationSnapshots(problem.originLocations),
+                contextualLocations   : locationSnapshots(problem.contextualLocations),
+            ]
+        } catch (Exception ignored) {
+            return null
+        }
+    }
+
+    static String severityName(def severity) {
+        if (severity == null) {
+            return null
+        }
+        try {
+            if (severity.known == false) {
+                return "unknown"
+            }
+            def code = severity.severity
+            if (code == org.gradle.tooling.events.problems.Severity.ERROR.severity) {
+                return "error"
+            }
+            if (code == org.gradle.tooling.events.problems.Severity.WARNING.severity) {
+                return "warning"
+            }
+            if (code == org.gradle.tooling.events.problems.Severity.ADVICE.severity) {
+                return "advice"
+            }
+        } catch (Exception ignored) {
+        }
+        return null
+    }
+
+    static List<Map> locationSnapshots(def locations) {
+        def snapshots = []
+        try {
+            locations?.each { location ->
+                def path = null
+                def line = null
+                def column = null
+                try {
+                    path = location.path
+                } catch (Exception ignored) {
+                }
+                try {
+                    line = location.line
+                } catch (Exception ignored) {
+                }
+                try {
+                    column = location.column
+                } catch (Exception ignored) {
+                }
+                if (path || (line instanceof Number && line > 0)) {
+                    def snapshot = [:]
+                    if (path) {
+                        snapshot.path = path.toString()
+                    }
+                    if (line instanceof Number && line > 0) {
+                        snapshot.line = line
+                    }
+                    if (column instanceof Number && column > 0) {
+                        snapshot.column = column
+                    }
+                    snapshots.add(snapshot)
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return snapshots
+    }
+
+    static long startedAtMillis(String dirPath) {
+        def startedAt = readGradleResult(dirPath)?.startedAt
+        if (!(startedAt instanceof String) || !startedAt.trim()) {
+            return 0L
+        }
+        try {
+            return java.time.Instant.parse(startedAt.trim()).toEpochMilli() - 2_000L
+        } catch (Exception ignored) {
+            return 0L
+        }
+    }
+
     /** First "Build cancelled…" message in a Tooling API failure tree, or null. */
     static String toolingCancellationMessage(def failures) {
         for (def failure : failures ?: []) {
@@ -225,6 +540,135 @@ class McpBuildRecorderSupport {
         def canonicalRecordDir = recordDir.canonicalFile
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
+
+    static List<File> problemsReportFiles(File projectDirectory) {
+        def found = []
+        if (projectDirectory == null) {
+            return found
+        }
+        searchProblemsReports(projectDirectory, found, 0)
+        return found
+    }
+
+    static void searchProblemsReports(File dir, List<File> found, int depth) {
+        if (dir == null || !dir.isDirectory() || depth > 8) {
+            return
+        }
+        if (dir.name in ['.gradle', '.git', 'node_modules', '.idea']) {
+            return
+        }
+        def report = new File(dir, "build/reports/problems/problems-report.html")
+        if (report.isFile()) {
+            found.add(report)
+        }
+        dir.listFiles()?.each { child ->
+            if (child.isDirectory() && child.name != 'build') {
+                searchProblemsReports(child, found, depth + 1)
+            }
+        }
+    }
+
+    static List<Map> readProblemsFromReport(File reportFile) {
+        def problems = []
+        if (reportFile == null || !reportFile.isFile()) {
+            return problems
+        }
+        try {
+            def html = reportFile.getText('UTF-8')
+            def matcher = html =~ /(?s)<script type="application\/json" id="diagnostics">\s*(.*?)\s*<\/script>/
+            if (!matcher.find()) {
+                return problems
+            }
+            def parsed = new groovy.json.JsonSlurper().parseText(matcher.group(1))
+            parsed?.each { diagnostic ->
+                def snapshot = problemSnapshotFromDiagnostic(diagnostic)
+                if (snapshot != null) {
+                    problems.add(snapshot)
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return problems
+    }
+
+    static Map problemSnapshotFromDiagnostic(def diagnostic) {
+        if (diagnostic == null) {
+            return null
+        }
+        def ids = diagnostic.problemId
+        def label = null
+        def groupPath = []
+        if (ids instanceof List && !ids.isEmpty()) {
+            ids.eachWithIndex { item, index ->
+                def name = item instanceof Map ? (item.displayName ?: item.name) : item?.toString()
+                if (name == null || name.toString().trim().isEmpty()) {
+                    return
+                }
+                if (index == ids.size() - 1) {
+                    label = name.toString()
+                } else {
+                    groupPath.add(name.toString())
+                }
+            }
+        }
+        if (label == null) {
+            label = diagnostic.contextualLabel ?: diagnostic.problemDetails
+        }
+        if (label == null || label.toString().trim().isEmpty()) {
+            return null
+        }
+        def locations = []
+        diagnostic.locations?.each { location ->
+            if (location instanceof Map && location.path) {
+                def snapshot = [path: location.path.toString()]
+                if (location.line instanceof Number && location.line > 0) {
+                    snapshot.line = location.line
+                }
+                if (location.column instanceof Number && location.column > 0) {
+                    snapshot.column = location.column
+                }
+                locations.add(snapshot)
+            }
+        }
+        def severity = diagnostic.severity?.toString()?.toLowerCase()
+        return [
+            label               : label.toString(),
+            groupPath           : groupPath,
+            details             : diagnostic.problemDetails?.toString(),
+            severity            : severity,
+            solutions           : (diagnostic.solutions ?: []).collect { it?.toString() }.findAll { it },
+            contextualLabel     : diagnostic.contextualLabel?.toString(),
+            originLocations     : locations,
+            contextualLocations : [],
+        ]
+    }
+
+    static void mergeProblemsIntoSnapshot(String dirPath, List<Map> problems) {
+        if (problems == null || problems.isEmpty()) {
+            return
+        }
+        def existing = readGradleFailures(dirPath)
+        def merged = []
+        def seen = new LinkedHashSet<String>()
+        ((existing.problems ?: []) + problems).each { problem ->
+            def key = [
+                problem.label,
+                (problem.groupPath ?: []).join('\u001f'),
+                problem.details ?: '',
+                problem.contextualLabel ?: '',
+                problem.severity ?: '',
+            ].join('\u0000')
+            if (seen.add(key)) {
+                merged.add(problem)
+            }
+        }
+        writeGradleFailures(dirPath, [
+            schemaVersion: 1,
+            testFailures : existing.testFailures ?: [],
+            flakyTests   : existing.flakyTests ?: [],
+            problems     : merged,
+        ])
+    }
 }
 
 abstract class McpConfigurationCacheRecorderService
@@ -237,8 +681,12 @@ abstract class McpConfigurationCacheRecorderService
     private static final long HEARTBEAT_INTERVAL_MS = 15_000L
 
     private java.util.Timer heartbeatTimer
+    private final List<Map> collectedTestFailures = Collections.synchronizedList(new ArrayList<Map>())
+    private final List<Map> collectedProblems = Collections.synchronizedList(new ArrayList<Map>())
+    private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
 
-    private Map launcherContext() {
+    Map launcherContext() {
         def metadataPath = parameters.launcherMetadataPath.get()
         McpBuildRecorderSupport.readLauncherMetadata(
             metadataPath,
@@ -246,7 +694,11 @@ abstract class McpConfigurationCacheRecorderService
         )
     }
 
-    private void appendEvent(Map event) {
+    File projectDirectory() {
+        McpBuildRecorderSupport.projectDirectoryFromMetadataPath(parameters.launcherMetadataPath.get())
+    }
+
+    void appendEvent(Map event) {
         McpBuildRecorderSupport.appendEvent(launcherContext().recordDirPath, event)
     }
 
@@ -265,6 +717,13 @@ abstract class McpConfigurationCacheRecorderService
 
     @Override
     void onFinish(FinishEvent event) {
+        try {
+            recordTaskFinish(event)
+        } catch (Exception ignored) {
+        }
+    }
+
+    void recordTaskFinish(FinishEvent event) {
         if (!(event instanceof TaskFinishEvent)) {
             return
         }
@@ -292,6 +751,128 @@ abstract class McpConfigurationCacheRecorderService
             displayName : finish.descriptor.taskPath,
             outcome     : outcome,
         ])
+        if (result instanceof TaskFailureResult) {
+            recordProblems(result.failures, finish.descriptor.taskPath)
+        }
+        recordTestOutcomes(finish.descriptor.taskPath, result instanceof TaskFailureResult)
+        writeFailuresSnapshot()
+    }
+
+    void recordProblems(def failures, String taskPath) {
+        def problems = []
+        McpBuildRecorderSupport.collectProblems(failures, problems)
+        problems.each { problem ->
+            this.recordProblem(problem, taskPath)
+        }
+    }
+
+    void recordProblemsFromReports() {
+        McpBuildRecorderSupport.problemsReportFiles(projectDirectory()).each { report ->
+            McpBuildRecorderSupport.readProblemsFromReport(report).each { problem ->
+                this.recordProblem(problem, problem.contextualLabel ?: problem.label)
+            }
+        }
+    }
+
+    void recordProblem(Map problem, String displayName) {
+        def key = [
+            problem.label,
+            (problem.groupPath ?: []).join('\u001f'),
+            problem.details ?: '',
+            problem.contextualLabel ?: '',
+            problem.severity ?: '',
+        ].join('\u0000')
+        if (!recordedProblemKeys.add(key)) {
+            return
+        }
+        collectedProblems.add(problem)
+        def event = [
+            ts          : java.time.Instant.now().toString(),
+            type        : "PROBLEM",
+            displayName : displayName ?: problem.label,
+        ]
+        event.putAll(problem)
+        appendEvent(event)
+    }
+
+    void recordTestOutcomes(String taskPath, boolean taskFailed) {
+        def context = launcherContext()
+        def xmlFiles = McpBuildRecorderSupport.testResultXmlFiles(
+            projectDirectory(),
+            taskPath,
+            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
+        )
+        xmlFiles.each { xmlFile ->
+            McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
+                this.recordTestOutcome(outcome, taskFailed)
+            }
+        }
+    }
+
+    void recordOutstandingTestFailures() {
+        def context = launcherContext()
+        def gradleResult = McpBuildRecorderSupport.readGradleResult(context.recordDirPath)
+        def taskFailed = gradleResult?.status == 'failed'
+        McpBuildRecorderSupport.allTestResultXmlFiles(
+            projectDirectory(),
+            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
+        ).each { xmlFile ->
+            McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
+                this.recordTestOutcome(outcome, taskFailed || outcome.result == 'failed')
+            }
+        }
+    }
+
+    void recordTestOutcome(Map outcome, boolean taskFailed) {
+        def key = "${outcome.className ?: ''}|${outcome.methodName ?: ''}|${outcome.displayName ?: ''}"
+        if (outcome.result == 'failed') {
+            if (!taskFailed) {
+                return
+            }
+            if (!recordedTestKeys.add("fail:${key}")) {
+                return
+            }
+            def snapshot = [
+                className      : outcome.className,
+                methodName     : outcome.methodName,
+                displayName    : outcome.displayName,
+                failureMessage : outcome.failureMessage,
+                exceptionType  : outcome.exceptionType,
+                failureType    : outcome.failureType,
+            ]
+            collectedTestFailures.add(snapshot)
+            appendEvent([
+                ts             : java.time.Instant.now().toString(),
+                type           : "TEST_FAIL",
+                displayName    : outcome.displayName,
+                outcome        : outcome.failureMessage,
+                className      : outcome.className,
+                methodName     : outcome.methodName,
+                failureMessage : outcome.failureMessage,
+                exceptionType  : outcome.exceptionType,
+                failureType    : outcome.failureType,
+            ])
+            return
+        }
+        if (outcome.result == 'succeeded' && recordedTestKeys.add("success:${key}")) {
+            appendEvent([
+                ts          : java.time.Instant.now().toString(),
+                type        : "TEST_SUCCESS",
+                displayName : outcome.displayName,
+                className   : outcome.className,
+                methodName  : outcome.methodName,
+            ])
+        }
+    }
+
+    void writeFailuresSnapshot() {
+        def recordDirPath = launcherContext().recordDirPath
+        McpBuildRecorderSupport.writeGradleFailures(recordDirPath, [
+            schemaVersion: 1,
+            testFailures : collectedTestFailures.collect { it },
+            flakyTests   : [],
+            problems     : collectedProblems.collect { it },
+        ])
     }
 
     @Override
@@ -304,6 +885,12 @@ abstract class McpConfigurationCacheRecorderService
         if (heartbeatTimer != null) {
             heartbeatTimer.cancel()
             heartbeatTimer = null
+        }
+        try {
+            recordOutstandingTestFailures()
+            recordProblemsFromReports()
+            writeFailuresSnapshot()
+        } catch (Exception ignored) {
         }
         if (recordDirPath != null) {
             McpBuildRecorderSupport.releaseAppendEventLock(recordDirPath)
@@ -354,6 +941,13 @@ abstract class McpBuildFinalizeFlowAction implements FlowAction<McpBuildFinalize
             status,
             cancellationMessage ?: failureMessage,
         )
+        def problems = []
+        McpBuildRecorderSupport.problemsReportFiles(
+            McpBuildRecorderSupport.projectDirectoryFromMetadataPath(metadataPath),
+        ).each { report ->
+            problems.addAll(McpBuildRecorderSupport.readProblemsFromReport(report))
+        }
+        McpBuildRecorderSupport.mergeProblemsIntoSnapshot(context.recordDirPath, problems)
         McpBuildRecorderSupport.releaseAppendEventLock(context.recordDirPath)
     }
 }

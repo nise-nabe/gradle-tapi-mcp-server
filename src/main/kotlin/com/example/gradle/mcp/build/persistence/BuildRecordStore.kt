@@ -2,9 +2,11 @@ package com.example.gradle.mcp.build.persistence
 
 import com.example.gradle.mcp.build.BuildListEntry
 import com.example.gradle.mcp.build.BuildOutputParser
+import com.example.gradle.mcp.build.BuildProblemSnapshot
 import com.example.gradle.mcp.build.BuildProgressSnapshot
 import com.example.gradle.mcp.build.BuildProgressTracker
 import com.example.gradle.mcp.build.BuildFailureClassifier
+import com.example.gradle.mcp.build.ProblemLocationSnapshot
 import com.example.gradle.mcp.build.ProgressEventTypes
 import com.example.gradle.mcp.build.CapturedStreamSnapshot
 import com.example.gradle.mcp.build.TestProgressDetailsExtractor
@@ -301,6 +303,7 @@ class BuildRecordStore(
         return PersistedBuildArtifacts(
             recordDir = recordDir,
             gradleResult = gradleResult,
+            gradleFailures = readGradleFailures(recordDir),
             mcpResult = mcpResult,
             stdout = readLogFile(recordDir, McpBuildRecordPaths.STDOUT_LOG, mcpResult?.stdoutTotalChars),
             stderr = readLogFile(recordDir, McpBuildRecordPaths.STDERR_LOG, mcpResult?.stderrTotalChars),
@@ -316,6 +319,10 @@ class BuildRecordStore(
     internal fun readMcpResult(recordDir: File): McpBuildResult? =
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.MCP_RESULT_FILE)
             ?.let { readJsonFile<McpBuildResult>(it) }
+
+    internal fun readGradleFailures(recordDir: File): GradleBuildFailures? =
+        McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE)
+            ?.let { readJsonFile<GradleBuildFailures>(it) }
 
     internal fun readEvents(recordDir: File): List<DiskBuildEvent> {
         val file = McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.EVENTS_FILE)
@@ -514,8 +521,42 @@ class BuildRecordStore(
             displayName = displayName,
             outcome = map["outcome"] as? String,
             testDetails = TestProgressDetailsExtractor.fromDiskMap(eventType, map),
+            problem = problemFromDiskMap(eventType, map),
         )
     }
+
+    private fun problemFromDiskMap(eventType: String, map: Map<String, Any?>): BuildProblemSnapshot? {
+        if (eventType != ProgressEventTypes.PROBLEM) {
+            return null
+        }
+        val label = (map["label"] as? String)?.takeIf { it.isNotBlank() } ?: return null
+        return BuildProblemSnapshot(
+            label = label,
+            groupPath = stringList(map["groupPath"]),
+            details = (map["details"] as? String)?.takeIf { it.isNotBlank() },
+            severity = (map["severity"] as? String)?.takeIf { it.isNotBlank() },
+            solutions = stringList(map["solutions"]),
+            contextualLabel = (map["contextualLabel"] as? String)?.takeIf { it.isNotBlank() },
+            originLocations = locationList(map["originLocations"]),
+            contextualLocations = locationList(map["contextualLocations"]),
+        )
+    }
+
+    private fun stringList(value: Any?): List<String> =
+        (value as? List<*>)?.mapNotNull { item -> (item as? String)?.takeIf { it.isNotBlank() } }.orEmpty()
+
+    private fun locationList(value: Any?): List<ProblemLocationSnapshot> =
+        (value as? List<*>)?.mapNotNull { item ->
+            val location = item as? Map<*, *> ?: return@mapNotNull null
+            val path = (location["path"] as? String)?.takeIf { it.isNotBlank() }
+            val line = (location["line"] as? Number)?.toInt()?.takeIf { it > 0 }
+            val column = (location["column"] as? Number)?.toInt()?.takeIf { it > 0 }
+            if (path == null && line == null) {
+                null
+            } else {
+                ProblemLocationSnapshot(path = path, line = line, column = column)
+            }
+        }.orEmpty()
 
     private inline fun <reified T> readJsonFile(file: File): T? =
         cachedFileValue(file) { target ->
