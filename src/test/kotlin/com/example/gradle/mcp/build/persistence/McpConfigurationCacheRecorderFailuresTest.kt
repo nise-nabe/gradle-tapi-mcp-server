@@ -351,6 +351,54 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `keeps the same test outcome from two Gradle tasks`() {
+        val appKey = supportClass.getMethod(
+            "recordedTestKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, ":app:test", "com.example.SharedTest", "sameCase()", "com.example.SharedTest.sameCase()")
+        val libKey = supportClass.getMethod(
+            "recordedTestKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, ":lib:test", "com.example.SharedTest", "sameCase()", "com.example.SharedTest.sameCase()")
+
+        appKey shouldBe ":app:test|com.example.SharedTest|sameCase|com.example.SharedTest.sameCase"
+        libKey shouldBe ":lib:test|com.example.SharedTest|sameCase|com.example.SharedTest.sameCase"
+
+        @Suppress("UNCHECKED_CAST")
+        val merged = supportClass.getMethod("mergeTestFailureLists", List::class.java, List::class.java)
+            .invoke(
+                null,
+                listOf(
+                    mapOf(
+                        "taskPath" to ":app:test",
+                        "className" to "com.example.SharedTest",
+                        "methodName" to "sameCase()",
+                        "displayName" to "com.example.SharedTest.sameCase()",
+                        "failureMessage" to "app-fail",
+                    ),
+                ),
+                listOf(
+                    mapOf(
+                        "taskPath" to ":lib:test",
+                        "className" to "com.example.SharedTest",
+                        "methodName" to "sameCase()",
+                        "displayName" to "com.example.SharedTest.sameCase()",
+                        "failureMessage" to "lib-fail",
+                    ),
+                ),
+            ) as List<Map<String, Any?>>
+
+        merged shouldHaveSize 2
+        merged.map { it["failureMessage"] } shouldBe listOf("app-fail", "lib-fail")
+    }
+
+    @Test
     fun `treats Gradle placeholder exception types as upgradeable`() {
         val placeholder = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
             .invoke(null, "org.gradle.internal.serialize.PlaceholderAssertionError")

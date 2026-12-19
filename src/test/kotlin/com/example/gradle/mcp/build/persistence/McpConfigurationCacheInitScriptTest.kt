@@ -35,6 +35,7 @@ class McpConfigurationCacheInitScriptTest {
         script shouldContain "xmlOutcomeCoveredByListener"
         script shouldContain "taskPathForTestResultXml"
         script shouldContain "listenerClassKey"
+        script shouldContain "recordedTestKey"
     }
 
     private fun readConfigurationCacheInitScript(): String =

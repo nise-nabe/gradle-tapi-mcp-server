@@ -130,6 +130,10 @@ class McpBuildRecorderSupport {
         return "${className ?: ''}|${normalizeTestMethodName(methodName)}|${normalizeTestDisplayName(displayName)}"
     }
 
+    static String recordedTestKey(String taskPath, String className, String methodName, String displayName) {
+        return "${taskPath ?: ''}|${testOutcomeKey(className, methodName, displayName)}"
+    }
+
     static String normalizeTestMethodName(String methodName) {
         return stripTrailingEmptyParens(methodName)
     }
@@ -908,7 +912,8 @@ class McpBuildRecorderSupport {
         def merged = []
         def seen = new LinkedHashSet<String>()
         ((existing ?: []) + (additions ?: [])).each { failure ->
-            def key = testOutcomeKey(
+            def key = recordedTestKey(
+                failure?.taskPath as String,
                 failure?.className as String,
                 failure?.methodName as String,
                 failure?.displayName as String,
@@ -1193,7 +1198,7 @@ abstract class McpConfigurationCacheRecorderService
                     failureMessage : exception?.message,
                     exceptionType  : exceptionType,
                     failureType    : McpBuildRecorderSupport.failureTypeFromTestResult(result),
-                ], true)
+                ], true, taskPath)
                 return
             }
             if (result.resultType == TestResult.ResultType.SKIPPED) {
@@ -1202,7 +1207,7 @@ abstract class McpConfigurationCacheRecorderService
                     className   : className,
                     methodName  : methodName,
                     displayName : displayName,
-                ], false)
+                ], false, taskPath)
                 return
             }
             recordTestOutcome([
@@ -1210,7 +1215,7 @@ abstract class McpConfigurationCacheRecorderService
                 className   : className,
                 methodName  : methodName,
                 displayName : displayName,
-            ], false)
+            ], false, taskPath)
         } catch (Exception ignored) {
         }
     }
@@ -1235,11 +1240,12 @@ abstract class McpConfigurationCacheRecorderService
         )) {
             return
         }
-        recordTestOutcome(outcome, taskFailed)
+        recordTestOutcome(outcome, taskFailed, taskPath)
     }
 
-    void recordTestOutcome(Map outcome, boolean taskFailed) {
-        def key = McpBuildRecorderSupport.testOutcomeKey(
+    void recordTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
+        def key = McpBuildRecorderSupport.recordedTestKey(
+            taskPath,
             outcome.className as String,
             outcome.methodName as String,
             outcome.displayName as String,
@@ -1249,7 +1255,7 @@ abstract class McpConfigurationCacheRecorderService
                 upgradeFailedTestOutcome(key, outcome)
                 return
             }
-            appendFailedTestOutcome(outcome)
+            appendFailedTestOutcome(outcome, taskPath)
             return
         }
         if (outcome.result == 'skipped' && recordedTestKeys.add("skip:${key}")) {
@@ -1273,8 +1279,9 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    void appendFailedTestOutcome(Map outcome) {
+    void appendFailedTestOutcome(Map outcome, String taskPath) {
         collectedTestFailures.add([
+            taskPath       : taskPath,
             className      : outcome.className,
             methodName     : outcome.methodName,
             displayName    : outcome.displayName,
@@ -1290,7 +1297,8 @@ abstract class McpConfigurationCacheRecorderService
             return
         }
         def index = collectedTestFailures.findIndexOf { failure ->
-            McpBuildRecorderSupport.testOutcomeKey(
+            McpBuildRecorderSupport.recordedTestKey(
+                failure.taskPath as String,
                 failure.className as String,
                 failure.methodName as String,
                 failure.displayName as String,
