@@ -2,6 +2,7 @@ import org.gradle.api.flow.FlowAction
 import org.gradle.api.flow.FlowParameters
 import org.gradle.api.flow.FlowProviders
 import org.gradle.api.flow.FlowScope
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.testing.Test
@@ -727,11 +728,16 @@ class McpBuildRecorderSupport {
     }
 
     static List<String> includedBuildNames(def gradle) {
+        def names = []
         try {
-            return (gradle?.includedBuilds ?: []).collect { it.name }.findAll { it }
+            names.addAll((gradle?.includedBuilds ?: []).collect { it.name }.findAll { it })
         } catch (Exception ignored) {
-            return []
         }
+        // gradle.includedBuilds omits the implicit buildSrc nested build.
+        if (buildIdentityPath(gradle) == ':' && !names.contains('buildSrc')) {
+            names.add('buildSrc')
+        }
+        return names
     }
 
     static String compositeTaskPath(def gradle, String taskPath) {
@@ -759,7 +765,12 @@ class McpBuildRecorderSupport {
         if (identity != ':') {
             return taskPath == identity || taskPath.startsWith(identity + ':')
         }
-        return !(includedBuildNames ?: []).any { name ->
+        def nested = []
+        nested.addAll(includedBuildNames ?: [])
+        if (!nested.contains('buildSrc')) {
+            nested.add('buildSrc')
+        }
+        return !nested.any { name ->
             name && (taskPath == ":${name}" || taskPath.startsWith(":${name}:"))
         }
     }
@@ -997,6 +1008,8 @@ abstract class McpConfigurationCacheRecorderService
 
     interface Params extends BuildServiceParameters {
         Property<String> getLauncherMetadataPath()
+        Property<String> getBuildIdentityPath()
+        ListProperty<String> getIncludedBuildNames()
     }
 
     private static final long HEARTBEAT_INTERVAL_MS = 15_000L
@@ -1007,8 +1020,6 @@ abstract class McpConfigurationCacheRecorderService
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> listenerFinishedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
-    private String buildIdentityPath = ':'
-    private List<String> includedBuildNames = []
     private final Map<String, String> testXmlDirs = Collections.synchronizedMap(new LinkedHashMap<String, String>())
     private volatile boolean sawFailedTask
 
@@ -1026,11 +1037,6 @@ abstract class McpConfigurationCacheRecorderService
 
     void appendEvent(Map event) {
         McpBuildRecorderSupport.appendEvent(launcherContext().recordDirPath, event)
-    }
-
-    void configureBuildScope(String identityPath, List<String> includedNames) {
-        buildIdentityPath = identityPath ?: ':'
-        includedBuildNames = includedNames ?: []
     }
 
     synchronized void startHeartbeatIfNeeded() {
@@ -1060,7 +1066,11 @@ abstract class McpConfigurationCacheRecorderService
         }
         startHeartbeatIfNeeded()
         TaskFinishEvent finish = (TaskFinishEvent) event
-        if (!McpBuildRecorderSupport.ownsTaskPath(buildIdentityPath, includedBuildNames, finish.descriptor.taskPath)) {
+        if (!McpBuildRecorderSupport.ownsTaskPath(
+            parameters.buildIdentityPath.getOrElse(':'),
+            parameters.includedBuildNames.getOrElse([]),
+            finish.descriptor.taskPath,
+        )) {
             return
         }
         def result = finish.result
@@ -1530,6 +1540,15 @@ def listenerProvider = gradle.sharedServices.registerIfAbsent(
     McpConfigurationCacheRecorderService,
 ) { spec ->
     spec.parameters.launcherMetadataPath.set(gradle.ext.mcpLauncherMetadataPath)
+    // identityPath is available while the init script is evaluated; included
+    // builds are not. Resolve nested names lazily and store them as service
+    // parameters so configuration-cache reuse restores ownership.
+    spec.parameters.buildIdentityPath.set(McpBuildRecorderSupport.buildIdentityPath(gradle))
+    spec.parameters.includedBuildNames.set(
+        gradle.providers.provider {
+            McpBuildRecorderSupport.includedBuildNames(gradle)
+        },
+    )
 }
 
 // Configuration Cache delivers only TaskFinishEvent through
@@ -1554,10 +1573,6 @@ gradle.beforeProject { project ->
 
 gradle.projectsLoaded {
     def recorder = listenerProvider.get()
-    recorder.configureBuildScope(
-        McpBuildRecorderSupport.buildIdentityPath(gradle),
-        McpBuildRecorderSupport.includedBuildNames(gradle),
-    )
     gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
     recorder.startHeartbeatIfNeeded()
 

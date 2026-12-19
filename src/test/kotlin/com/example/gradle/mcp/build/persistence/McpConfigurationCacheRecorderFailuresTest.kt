@@ -379,8 +379,12 @@ class McpConfigurationCacheRecorderFailuresTest {
 
         owns.invoke(null, ":", listOf("included"), ":lib:test") shouldBe true
         owns.invoke(null, ":", listOf("included"), ":included:lib:test") shouldBe false
+        owns.invoke(null, ":", listOf("included"), ":buildSrc:jar") shouldBe false
+        owns.invoke(null, ":", emptyList<String>(), ":buildSrc:compileJava") shouldBe false
         owns.invoke(null, ":included", emptyList<String>(), ":included:lib:test") shouldBe true
         owns.invoke(null, ":included", emptyList<String>(), ":app:test") shouldBe false
+        owns.invoke(null, ":buildSrc", emptyList<String>(), ":buildSrc:jar") shouldBe true
+        owns.invoke(null, ":buildSrc", emptyList<String>(), ":app:classes") shouldBe false
     }
 
     @Test

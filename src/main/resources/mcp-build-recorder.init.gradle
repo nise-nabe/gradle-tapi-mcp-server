@@ -277,11 +277,16 @@ class McpBuildRecorderSupport {
     }
 
     static List<String> includedBuildNames(def gradle) {
+        def names = []
         try {
-            return (gradle?.includedBuilds ?: []).collect { it.name }.findAll { it }
+            names.addAll((gradle?.includedBuilds ?: []).collect { it.name }.findAll { it })
         } catch (Exception ignored) {
-            return []
         }
+        // gradle.includedBuilds omits the implicit buildSrc nested build.
+        if (buildIdentityPath(gradle) == ':' && !names.contains('buildSrc')) {
+            names.add('buildSrc')
+        }
+        return names
     }
 
     static String compositeTaskPath(def gradle, String taskPath) {
@@ -309,7 +314,12 @@ class McpBuildRecorderSupport {
         if (identity != ':') {
             return taskPath == identity || taskPath.startsWith(identity + ':')
         }
-        return !(includedBuildNames ?: []).any { name ->
+        def nested = []
+        nested.addAll(includedBuildNames ?: [])
+        if (!nested.contains('buildSrc')) {
+            nested.add('buildSrc')
+        }
+        return !nested.any { name ->
             name && (taskPath == ":${name}" || taskPath.startsWith(":${name}:"))
         }
     }

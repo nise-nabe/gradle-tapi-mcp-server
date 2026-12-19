@@ -105,6 +105,8 @@ internal object TaskProgressKey {
         } else {
             displayName
         }
+        // Prefix TEST_* keys with the Gradle task path so the same method in
+        // two tasks stays distinct in live snapshots and disk reconstruction.
         return if (eventType?.startsWith("TEST_") == true && !taskPath.isNullOrBlank()) {
             "$taskPath > $key"
         } else {
