@@ -181,9 +181,6 @@ class McpBuildRecorderSupport {
 
     static boolean xmlOutcomeCoveredByListener(Map outcome, Set finishedClasses, Set finishedTestKeys, String taskPath) {
         def className = outcome?.className as String
-        if (className && finishedClasses?.contains(listenerClassKey(taskPath, className))) {
-            return true
-        }
         def methodName = outcome?.methodName as String
         return className && methodName && finishedTestKeys?.contains(listenerTestKey(taskPath, className, methodName))
     }
@@ -201,7 +198,7 @@ class McpBuildRecorderSupport {
                 }
                 def taskName = taskDir?.name
                 def buildDir = current.parentFile
-                def moduleDir = buildDir?.name == 'build' ? buildDir.parentFile : null
+                def moduleDir = buildDir?.parentFile
                 if (!taskName || moduleDir == null) {
                     return null
                 }
@@ -1181,13 +1178,6 @@ abstract class McpConfigurationCacheRecorderService
             def className = descriptor.className
             def methodName = descriptor.name
             def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
-            McpBuildRecorderSupport.rememberListenerTest(
-                listenerFinishedTestKeys,
-                taskPath,
-                className,
-                methodName,
-                descriptor.displayName,
-            )
             if (result.resultType == TestResult.ResultType.FAILURE) {
                 def exception = result.exception
                 def exceptionType = McpBuildRecorderSupport.exceptionTypeFromTestResult(result)
@@ -1200,23 +1190,28 @@ abstract class McpConfigurationCacheRecorderService
                     exceptionType  : exceptionType,
                     failureType    : McpBuildRecorderSupport.failureTypeFromTestResult(result),
                 ], true, taskPath)
-                return
-            }
-            if (result.resultType == TestResult.ResultType.SKIPPED) {
+            } else if (result.resultType == TestResult.ResultType.SKIPPED) {
                 recordTestOutcome([
                     result      : 'skipped',
                     className   : className,
                     methodName  : methodName,
                     displayName : displayName,
                 ], false, taskPath)
-                return
+            } else {
+                recordTestOutcome([
+                    result      : 'succeeded',
+                    className   : className,
+                    methodName  : methodName,
+                    displayName : displayName,
+                ], false, taskPath)
             }
-            recordTestOutcome([
-                result      : 'succeeded',
-                className   : className,
-                methodName  : methodName,
-                displayName : displayName,
-            ], false, taskPath)
+            McpBuildRecorderSupport.rememberListenerTest(
+                listenerFinishedTestKeys,
+                taskPath,
+                className,
+                methodName,
+                descriptor.displayName,
+            )
         } catch (Exception ignored) {
         }
     }

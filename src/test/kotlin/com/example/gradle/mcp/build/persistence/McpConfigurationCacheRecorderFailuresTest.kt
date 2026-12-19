@@ -285,6 +285,30 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `keeps XML fallback for an unfinished test after the class suite finishes`() {
+        val finishedClasses = linkedSetOf(
+            supportClass.getMethod("listenerClassKey", String::class.java, String::class.java)
+                .invoke(null, ":test", "com.example.FooTest") as String,
+        )
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "first()", "first()")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
+            finishedClasses,
+            finishedTestKeys,
+            ":test",
+        ) shouldBe false
+    }
+
+    @Test
     fun `does not treat another task's finished test as XML coverage`() {
         val finishedTestKeys = linkedSetOf<String>()
         supportClass.getMethod(
@@ -327,6 +351,21 @@ class McpConfigurationCacheRecorderFailuresTest {
     @Test
     fun `derives a nested test task path from a JUnit XML file`(@TempDir projectDir: File) {
         val xml = File(projectDir, "app/build/test-results/test/TEST-com.example.FooTest.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText("<testsuite/>")
+
+        val taskPath = supportClass.getMethod(
+            "taskPathForTestResultXml",
+            File::class.java,
+            File::class.java,
+        ).invoke(null, projectDir, xml)
+
+        taskPath shouldBe ":app:test"
+    }
+
+    @Test
+    fun `derives a test task path when the build directory is not named build`(@TempDir projectDir: File) {
+        val xml = File(projectDir, "app/out/test-results/test/TEST-com.example.FooTest.xml")
         xml.parentFile.mkdirs()
         xml.writeText("<testsuite/>")
 
