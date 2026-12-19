@@ -22,14 +22,13 @@ internal object GradleProblemsReportReader {
             """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
         )
     private val skippedDirectoryNames = setOf(".gradle", ".git", "node_modules", ".idea")
-    private const val REPORT_FINISH_SKEW_MS = 5_000L
 
     fun problemsForFailedCompile(
         artifacts: PersistedBuildArtifacts,
         status: String,
         isRunning: Boolean,
     ): List<BuildProblemSnapshot> {
-        if (!artifacts.gradleFailures?.problems.isNullOrEmpty()) {
+        if (reportAlreadyRecovered(artifacts.recordDir)) {
             return emptyList()
         }
         if (isRunning && !hasFailedTask(artifacts.events)) {
@@ -42,9 +41,23 @@ internal object GradleProblemsReportReader {
         val startedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.startedAt) ?: return emptyList()
         val finishedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.finishedAt)
         val baseline = readBaseline(artifacts.recordDir)
-        return reportFiles(projectDirectory, startedAtMillis, finishedAtMillis, baseline)
+        return reportFiles(
+            projectDirectory,
+            startedAtMillis,
+            finishedAtMillis,
+            baseline,
+            artifacts.recordDir,
+        )
             .flatMap { readProblems(it) }
             .filter { it.severity.equals("error", ignoreCase = true) }
+    }
+
+    internal fun reportAlreadyRecovered(recordDir: File): Boolean =
+        McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE) != null
+
+    fun markReportRecovered(recordDir: File) {
+        recordDir.mkdirs()
+        File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_RECOVERED_FILE).writeText("1\n")
     }
 
     fun compileFailureProblems(events: List<DiskBuildEvent>): List<BuildProblemSnapshot> =
@@ -90,6 +103,7 @@ internal object GradleProblemsReportReader {
             baseline = emptyMap(),
             depth = 0,
             requireFresh = false,
+            recordDir = null,
         )
         return found
     }
@@ -101,7 +115,37 @@ internal object GradleProblemsReportReader {
         baseline: Map<String, Long>,
     ): List<File> {
         val found = mutableListOf<File>()
-        search(projectDirectory, found, startedAtMillis, finishedAtMillis, baseline, 0, requireFresh = true)
+        search(
+            projectDirectory,
+            found,
+            startedAtMillis,
+            finishedAtMillis,
+            baseline,
+            0,
+            requireFresh = true,
+            recordDir = null,
+        )
+        return found
+    }
+
+    internal fun reportFiles(
+        projectDirectory: File,
+        startedAtMillis: Long,
+        finishedAtMillis: Long?,
+        baseline: Map<String, Long>,
+        recordDir: File,
+    ): List<File> {
+        val found = mutableListOf<File>()
+        search(
+            projectDirectory,
+            found,
+            startedAtMillis,
+            finishedAtMillis,
+            baseline,
+            0,
+            requireFresh = true,
+            recordDir = recordDir,
+        )
         return found
     }
 
@@ -128,19 +172,29 @@ internal object GradleProblemsReportReader {
         baseline: Map<String, Long>,
         depth: Int,
         requireFresh: Boolean,
+        recordDir: File?,
     ) {
         if (!dir.isDirectory || depth > 8 || dir.name in skippedDirectoryNames) {
             return
         }
         val report = File(dir, "build/reports/problems/problems-report.html")
         if (report.isFile &&
-            (!requireFresh || isCurrentBuildReport(report, startedAtMillis, finishedAtMillis, baseline))
+            (!requireFresh || isCurrentBuildReport(report, startedAtMillis, finishedAtMillis, baseline, recordDir))
         ) {
             found.add(report)
         }
         dir.listFiles()?.forEach { child ->
             if (child.isDirectory && child.name != "build") {
-                search(child, found, startedAtMillis, finishedAtMillis, baseline, depth + 1, requireFresh)
+                search(
+                    child,
+                    found,
+                    startedAtMillis,
+                    finishedAtMillis,
+                    baseline,
+                    depth + 1,
+                    requireFresh,
+                    recordDir,
+                )
             }
         }
     }
@@ -150,15 +204,42 @@ internal object GradleProblemsReportReader {
         startedAtMillis: Long,
         finishedAtMillis: Long?,
         baseline: Map<String, Long>,
+        recordDir: File?,
     ): Boolean {
         if (!report.isFile || report.lastModified() < startedAtMillis) {
             return false
         }
-        if (finishedAtMillis != null && report.lastModified() > finishedAtMillis + REPORT_FINISH_SKEW_MS) {
+        if (recordDir != null && laterBuildStartedBefore(recordDir, startedAtMillis, report.lastModified())) {
+            return false
+        }
+        if (recordDir == null &&
+            finishedAtMillis != null &&
+            report.lastModified() > finishedAtMillis
+        ) {
             return false
         }
         val previous = baseline[report.canonicalPath] ?: return true
         return report.lastModified() > previous
+    }
+
+    private fun laterBuildStartedBefore(recordDir: File, startedAtMillis: Long, reportModifiedMillis: Long): Boolean {
+        val recordsRoot = recordDir.parentFile ?: return false
+        val currentName = recordDir.name
+        return recordsRoot.listFiles().orEmpty().any { sibling ->
+            if (!sibling.isDirectory || sibling.name == currentName || sibling.name == McpBuildRecordPaths.LAUNCHER_DIR) {
+                return@any false
+            }
+            val siblingStarted = parseStartedAtMillis(readSiblingStartedAt(sibling)) ?: return@any false
+            siblingStarted > startedAtMillis && siblingStarted <= reportModifiedMillis
+        }
+    }
+
+    private fun readSiblingStartedAt(recordDir: File): String? {
+        val file = McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_RESULT_FILE) ?: return null
+        return runCatching {
+            val parsed = mcpJson.parseToJsonElement(file.readText()) as? JsonObject ?: return null
+            (parsed["startedAt"] as? JsonPrimitive)?.contentOrNull
+        }.getOrNull()
     }
 
     private fun readBaseline(recordDir: File): Map<String, Long> {

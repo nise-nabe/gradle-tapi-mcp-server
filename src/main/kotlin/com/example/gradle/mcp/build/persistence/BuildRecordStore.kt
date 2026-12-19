@@ -324,7 +324,7 @@ class BuildRecordStore(
             artifacts.stdout.text,
             artifacts.stderr.text,
         )
-        if (!artifacts.gradleFailures?.problems.isNullOrEmpty()) {
+        if (GradleProblemsReportReader.reportAlreadyRecovered(artifacts.recordDir)) {
             return artifacts
         }
         val recovered = GradleProblemsReportReader.problemsForFailedCompile(
@@ -337,14 +337,14 @@ class BuildRecordStore(
         }
         val existing = artifacts.gradleFailures ?: GradleBuildFailures()
         val mergedProblems = ProblemsSerializer.mergedDistinct(existing.problems, recovered)
-        if (mergedProblems == existing.problems) {
-            return artifacts.copy(gradleFailures = existing)
-        }
         val updated = existing.copy(problems = mergedProblems)
-        writeAtomically(
-            File(artifacts.recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
-            encodeMcpJson(updated),
-        )
+        if (mergedProblems != existing.problems) {
+            writeAtomically(
+                File(artifacts.recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
+                encodeMcpJson(updated),
+            )
+        }
+        GradleProblemsReportReader.markReportRecovered(artifacts.recordDir)
         return artifacts.copy(gradleFailures = updated)
     }
 
