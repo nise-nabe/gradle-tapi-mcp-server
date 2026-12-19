@@ -990,7 +990,7 @@ abstract class McpConfigurationCacheRecorderService
         McpBuildRecorderSupport.appendEvent(launcherContext().recordDirPath, event)
     }
 
-    void startHeartbeatIfNeeded() {
+    synchronized void startHeartbeatIfNeeded() {
         if (heartbeatTimer != null) {
             return
         }
@@ -1252,7 +1252,7 @@ abstract class McpConfigurationCacheRecorderService
         )
         if (outcome.result == 'failed') {
             if (!recordedTestKeys.add("fail:${key}")) {
-                upgradeFailedTestOutcome(key, outcome)
+                upgradeFailedTestOutcome(key, outcome, taskPath)
                 return
             }
             appendFailedTestOutcome(outcome, taskPath)
@@ -1292,7 +1292,7 @@ abstract class McpConfigurationCacheRecorderService
         appendEvent(failedTestEvent(outcome))
     }
 
-    void upgradeFailedTestOutcome(String key, Map outcome) {
+    void upgradeFailedTestOutcome(String key, Map outcome, String taskPath) {
         if (McpBuildRecorderSupport.isPlaceholderExceptionType(outcome.exceptionType as String)) {
             return
         }
@@ -1313,6 +1313,7 @@ abstract class McpConfigurationCacheRecorderService
             return
         }
         collectedTestFailures[index] = [
+            taskPath       : existing.taskPath ?: taskPath,
             className      : outcome.className ?: existing.className,
             methodName     : outcome.methodName ?: existing.methodName,
             displayName    : outcome.displayName ?: existing.displayName,
@@ -1353,9 +1354,11 @@ abstract class McpConfigurationCacheRecorderService
             recordDirPath = launcherContext().recordDirPath
         } catch (Exception ignored) {
         }
-        if (heartbeatTimer != null) {
-            heartbeatTimer.cancel()
-            heartbeatTimer = null
+        synchronized (this) {
+            if (heartbeatTimer != null) {
+                heartbeatTimer.cancel()
+                heartbeatTimer = null
+            }
         }
         try {
             recordOutstandingTestFailures()
