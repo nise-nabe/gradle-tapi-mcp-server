@@ -292,6 +292,30 @@ class McpBuildRecorderSupport {
             } catch (Exception ignored) {
             }
             collectProblems(failure.causes, into, seen)
+            collectCompilerMessages(failure, into)
+        }
+    }
+
+    static void collectCompilerMessages(def failure, List<Map> into) {
+        def message = failure?.message?.toString()
+        if (message == null || message.trim().isEmpty()) {
+            return
+        }
+        message.readLines().each { line ->
+            def trimmed = line.trim()
+            if (!(trimmed.startsWith('e: ') || trimmed.contains(' error:') || trimmed.contains('Unresolved reference'))) {
+                return
+            }
+            into.add([
+                label               : 'Compilation error',
+                groupPath           : [],
+                details             : trimmed,
+                severity            : 'error',
+                solutions           : [],
+                contextualLabel     : trimmed,
+                originLocations     : [],
+                contextualLocations : [],
+            ])
         }
     }
 
@@ -564,27 +588,6 @@ class McpBuildRecorderSupport {
         }
     }
 
-    static void writeProblemsReportBaseline(String dirPath, File projectDirectory) {
-        def baseline = [:]
-        allProblemsReportFiles(projectDirectory).each { report ->
-            baseline[report.canonicalPath] = report.lastModified()
-        }
-        def target = new File(dirPath, "problems-report-baseline.json")
-        target.parentFile.mkdirs()
-        target.withWriter('UTF-8') { writer ->
-            writer.write(groovy.json.JsonOutput.toJson(baseline))
-        }
-    }
-
-    static List<File> allProblemsReportFiles(File projectDirectory) {
-        def found = []
-        if (projectDirectory == null) {
-            return found
-        }
-        searchProblemsReports(projectDirectory, found, null, [:], 0)
-        return found
-    }
-
     static List<File> problemsReportFiles(File projectDirectory, Long notBeforeMillis) {
         return problemsReportFiles(projectDirectory, notBeforeMillis, [:])
     }
@@ -690,6 +693,9 @@ class McpBuildRecorderSupport {
             }
         }
         def severity = diagnostic.severity?.toString()?.toLowerCase()
+        if (severity != null && severity != 'error') {
+            return null
+        }
         return [
             label               : label.toString(),
             groupPath           : groupPath,
@@ -768,42 +774,6 @@ class McpBuildRecorderSupport {
         }
     }
 
-    static boolean hasTestFailEvent(String dirPath) {
-        def events = new File(dirPath, "events.ndjson")
-        if (!events.isFile()) {
-            return false
-        }
-        try {
-            return events.getText('UTF-8').contains('"type":"TEST_FAIL"')
-        } catch (Exception ignored) {
-            return false
-        }
-    }
-
-    static List<Map> waitForFreshProblems(File projectDirectory, String recordDirPath) {
-        def notBeforeMillis = startedAtMillis(recordDirPath)
-        if (projectDirectory == null || notBeforeMillis == null) {
-            return []
-        }
-        def baseline = readProblemsReportBaseline(recordDirPath)
-        def problems = []
-        for (int attempt = 0; attempt < 60; attempt++) {
-            problems = []
-            problemsReportFiles(projectDirectory, notBeforeMillis, baseline).each { report ->
-                problems.addAll(readProblemsFromReport(report))
-            }
-            if (!problems.isEmpty()) {
-                return problems
-            }
-            try {
-                Thread.sleep(50L)
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt()
-                return problems
-            }
-        }
-        return problems
-    }
 }
 
 abstract class McpConfigurationCacheRecorderService
@@ -821,7 +791,6 @@ abstract class McpConfigurationCacheRecorderService
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private volatile boolean sawFailedTask
-    private volatile boolean sawCompileFailure
 
     Map launcherContext() {
         def metadataPath = parameters.launcherMetadataPath.get()
@@ -871,10 +840,6 @@ abstract class McpConfigurationCacheRecorderService
         def outcome = null
         if (result instanceof TaskFailureResult) {
             sawFailedTask = true
-            def taskPath = finish.descriptor.taskPath?.toLowerCase() ?: ''
-            if (taskPath.contains('compile')) {
-                sawCompileFailure = true
-            }
             def cancellationMessage = McpBuildRecorderSupport.toolingCancellationMessage(result.failures)
             if (cancellationMessage != null) {
                 type = "TASK_CANCEL"
@@ -908,17 +873,13 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    void recordProblemsFromReports(boolean waitForReport) {
+    void recordProblemsFromReports() {
         def context = launcherContext()
         def startedAt = McpBuildRecorderSupport.startedAtMillis(context.recordDirPath)
         def baseline = McpBuildRecorderSupport.readProblemsReportBaseline(context.recordDirPath)
         def problems = []
-        if (waitForReport) {
-            problems = McpBuildRecorderSupport.waitForFreshProblems(projectDirectory(), context.recordDirPath)
-        } else {
-            McpBuildRecorderSupport.problemsReportFiles(projectDirectory(), startedAt, baseline).each { report ->
-                problems.addAll(McpBuildRecorderSupport.readProblemsFromReport(report))
-            }
+        McpBuildRecorderSupport.problemsReportFiles(projectDirectory(), startedAt, baseline).each { report ->
+            problems.addAll(McpBuildRecorderSupport.readProblemsFromReport(report))
         }
         problems.each { problem ->
             this.recordProblem(problem, problem.contextualLabel ?: problem.label)
@@ -973,9 +934,6 @@ abstract class McpConfigurationCacheRecorderService
     void recordTestOutcome(Map outcome, boolean taskFailed) {
         def key = "${outcome.className ?: ''}|${outcome.methodName ?: ''}|${outcome.displayName ?: ''}"
         if (outcome.result == 'failed') {
-            if (!taskFailed) {
-                return
-            }
             if (!recordedTestKeys.add("fail:${key}")) {
                 return
             }
@@ -1037,7 +995,7 @@ abstract class McpConfigurationCacheRecorderService
             def gradleResult = recordDirPath == null ? null : McpBuildRecorderSupport.readGradleResult(recordDirPath)
             def buildFailed = gradleResult?.status == 'failed' || sawFailedTask
             if (buildFailed) {
-                recordProblemsFromReports(false)
+                recordProblemsFromReports()
             }
             writeFailuresSnapshot()
         } catch (Exception ignored) {

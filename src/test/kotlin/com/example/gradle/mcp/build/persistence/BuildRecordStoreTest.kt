@@ -1572,6 +1572,54 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus ignores problems-report warnings and keeps the compile failure`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-warning-only-problems-report"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Compilation error. See log for more details"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"deprecation","displayName":"Method usage"}],"severity":"WARNING","problemDetails":"This is scheduled to be removed in Gradle 11."}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).single().let { problem ->
+            (problem as Map<*, *>)["label"] shouldBe "Compilation failed"
+            problem["details"] shouldBe "Compilation error. See log for more details"
+            problem["severity"] shouldBe "error"
+        }
+    }
+
+    @Test
     fun `loadArtifacts restores stdout total chars from mcp result`(@TempDir projectDir: File) {
         val buildId = "truncated-stdout"
         val recordDir = store.recordDirectory(projectDir, buildId).shouldNotBeNull()

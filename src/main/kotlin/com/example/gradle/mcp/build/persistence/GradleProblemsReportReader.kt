@@ -28,10 +28,10 @@ internal object GradleProblemsReportReader {
         status: String,
         isRunning: Boolean,
     ): List<BuildProblemSnapshot> {
-        if (status != "failed" && !isRunning) {
+        if (isRunning && !hasFailedTask(artifacts.events)) {
             return emptyList()
         }
-        if (!hasFailedCompileTask(artifacts.events)) {
+        if (!isRunning && status != "failed") {
             return emptyList()
         }
         val projectDirectory = projectDirectory(artifacts.recordDir) ?: return emptyList()
@@ -39,13 +39,26 @@ internal object GradleProblemsReportReader {
         val baseline = readBaseline(artifacts.recordDir)
         return reportFiles(projectDirectory, startedAtMillis, baseline)
             .flatMap { readProblems(it) }
+            .filter { it.severity.equals("error", ignoreCase = true) }
     }
 
-    internal fun hasFailedCompileTask(events: List<DiskBuildEvent>): Boolean =
-        events.any { event ->
-            event.eventType == "TASK_FAIL" &&
-                event.displayName.contains("compile", ignoreCase = true)
+    fun compileFailureProblems(events: List<DiskBuildEvent>): List<BuildProblemSnapshot> =
+        events.mapNotNull { event ->
+            if (event.eventType != "TASK_FAIL" ||
+                !event.displayName.contains("compile", ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
+            BuildProblemSnapshot(
+                label = "Compilation failed",
+                details = event.outcome,
+                severity = "error",
+                contextualLabel = event.displayName,
+            )
         }
+
+    internal fun hasFailedTask(events: List<DiskBuildEvent>): Boolean =
+        events.any { event -> event.eventType == "TASK_FAIL" }
 
     internal fun projectDirectory(recordDir: File): File? {
         val recordsRoot = recordDir.parentFile ?: return null

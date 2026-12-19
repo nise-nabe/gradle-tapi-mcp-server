@@ -148,7 +148,13 @@ internal object PersistedBuildViewFactory {
                 mcpResult?.problems.orEmpty(),
             ),
             GradleProblemsReportReader.problemsForFailedCompile(artifacts, status, isRunning),
-        )
+        ).ifEmpty {
+            if (progress?.problems.isNullOrEmpty() && (status == "failed" || isRunning)) {
+                GradleProblemsReportReader.compileFailureProblems(artifacts.events)
+            } else {
+                emptyList()
+            }
+        }
         if (persistedProblems.isEmpty()) {
             return progress
         }
