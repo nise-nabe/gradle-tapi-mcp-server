@@ -228,4 +228,48 @@ class McpConfigurationCacheRecorderFailuresTest {
         listenerKey shouldBe xmlKey
         listenerKey shouldBe "com.example.FooTest|bar|com.example.FooTest.bar"
     }
+
+    @Test
+    fun `reads the assertion class name from Gradle test failure details`() {
+        val result = TestResultStub(
+            exception = RuntimeException("fallback"),
+            failures = listOf(
+                mapOf(
+                    "details" to mapOf(
+                        "className" to "org.opentest4j.AssertionFailedError",
+                        "assertionFailure" to true,
+                    ),
+                ),
+            ),
+        )
+
+        val exceptionType = supportClass.methods
+            .single { it.name == "exceptionTypeFromTestResult" }
+            .invoke(null, result)
+        val failureType = supportClass.methods
+            .single { it.name == "failureTypeFromTestResult" }
+            .invoke(null, result)
+
+        exceptionType shouldBe "org.opentest4j.AssertionFailedError"
+        failureType shouldBe "assertion"
+    }
+
+    @Test
+    fun `treats Gradle placeholder exception types as upgradeable`() {
+        val placeholder = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
+            .invoke(null, "org.gradle.internal.serialize.PlaceholderAssertionError")
+        val real = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
+            .invoke(null, "org.opentest4j.AssertionFailedError")
+
+        placeholder shouldBe true
+        real shouldBe false
+    }
+}
+
+private class TestResultStub(
+    private val exception: RuntimeException,
+    private val failures: List<Map<String, Any?>>,
+) {
+    fun getException(): RuntimeException = exception
+    fun getFailures(): List<Map<String, Any?>> = failures
 }

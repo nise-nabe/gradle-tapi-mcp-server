@@ -131,17 +131,74 @@ class McpBuildRecorderSupport {
     }
 
     static String normalizeTestMethodName(String methodName) {
-        if (methodName == null) {
-            return ''
-        }
-        return methodName.endsWith('()') ? methodName.substring(0, methodName.length() - 2) : methodName
+        return stripTrailingEmptyParens(methodName)
     }
 
     static String normalizeTestDisplayName(String displayName) {
-        if (displayName == null) {
+        return stripTrailingEmptyParens(displayName)
+    }
+
+    static String stripTrailingEmptyParens(String value) {
+        if (value == null) {
             return ''
         }
-        return displayName.endsWith('()') ? displayName.substring(0, displayName.length() - 2) : displayName
+        return value.endsWith('()') ? value.substring(0, value.length() - 2) : value
+    }
+
+    static String testDisplayName(String className, String methodName) {
+        [className, methodName].findAll { it }.join('.')
+    }
+
+    static boolean isPlaceholderExceptionType(String exceptionType) {
+        return exceptionType != null && exceptionType.startsWith('org.gradle.internal.serialize.Placeholder')
+    }
+
+    static String exceptionTypeFromTestResult(def result) {
+        def detailsType = firstFailureDetail(result, 'className')
+        if (detailsType instanceof String && detailsType.trim()) {
+            return detailsType.trim()
+        }
+        return result?.exception?.class?.name
+    }
+
+    static String failureTypeFromTestResult(def result) {
+        def details = firstFailureDetails(result)
+        if (details != null) {
+            try {
+                if (details.assertionFailure) {
+                    return 'assertion'
+                }
+                if (details.frameworkFailure) {
+                    return 'framework'
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return testFailureTypeFromException(exceptionTypeFromTestResult(result))
+    }
+
+    static def firstFailureDetails(def result) {
+        try {
+            def failures = result?.failures
+            if (failures == null || failures.isEmpty()) {
+                return null
+            }
+            return failures[0]?.details
+        } catch (Exception ignored) {
+            return null
+        }
+    }
+
+    static def firstFailureDetail(def result, String property) {
+        def details = firstFailureDetails(result)
+        if (details == null) {
+            return null
+        }
+        try {
+            return details."$property"
+        } catch (Exception ignored) {
+            return null
+        }
     }
 
     static String testFailureTypeFromException(String exceptionType) {
@@ -1030,7 +1087,7 @@ abstract class McpConfigurationCacheRecorderService
             appendEvent([
                 ts          : java.time.Instant.now().toString(),
                 type        : "TEST_START",
-                displayName : testDisplayName(className, methodName),
+                displayName : McpBuildRecorderSupport.testDisplayName(className, methodName),
                 className   : className,
                 methodName  : methodName,
             ])
@@ -1042,31 +1099,28 @@ abstract class McpConfigurationCacheRecorderService
         try {
             def className = descriptor.className
             def methodName = descriptor.name
-            def displayName = testDisplayName(className, methodName)
+            def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
             if (result.resultType == TestResult.ResultType.FAILURE) {
                 def exception = result.exception
+                def exceptionType = McpBuildRecorderSupport.exceptionTypeFromTestResult(result)
                 recordTestOutcome([
                     result         : 'failed',
                     className      : className,
                     methodName     : methodName,
                     displayName    : displayName,
                     failureMessage : exception?.message,
-                    exceptionType  : exception?.class?.name,
-                    failureType    : McpBuildRecorderSupport.testFailureTypeFromException(exception?.class?.name),
+                    exceptionType  : exceptionType,
+                    failureType    : McpBuildRecorderSupport.failureTypeFromTestResult(result),
                 ], true)
                 return
             }
             if (result.resultType == TestResult.ResultType.SKIPPED) {
-                def key = McpBuildRecorderSupport.testOutcomeKey(className, methodName, displayName)
-                if (recordedTestKeys.add("skip:${key}")) {
-                    appendEvent([
-                        ts          : java.time.Instant.now().toString(),
-                        type        : "TEST_SKIP",
-                        displayName : displayName,
-                        className   : className,
-                        methodName  : methodName,
-                    ])
-                }
+                recordTestOutcome([
+                    result      : 'skipped',
+                    className   : className,
+                    methodName  : methodName,
+                    displayName : displayName,
+                ], false)
                 return
             }
             recordTestOutcome([
@@ -1079,10 +1133,6 @@ abstract class McpConfigurationCacheRecorderService
         }
     }
 
-    static String testDisplayName(String className, String methodName) {
-        [className, methodName].findAll { it }.join('.')
-    }
-
     void recordTestOutcome(Map outcome, boolean taskFailed) {
         def key = McpBuildRecorderSupport.testOutcomeKey(
             outcome.className as String,
@@ -1091,27 +1141,19 @@ abstract class McpConfigurationCacheRecorderService
         )
         if (outcome.result == 'failed') {
             if (!recordedTestKeys.add("fail:${key}")) {
+                upgradeFailedTestOutcome(key, outcome)
                 return
             }
-            def snapshot = [
-                className      : outcome.className,
-                methodName     : outcome.methodName,
-                displayName    : outcome.displayName,
-                failureMessage : outcome.failureMessage,
-                exceptionType  : outcome.exceptionType,
-                failureType    : outcome.failureType,
-            ]
-            collectedTestFailures.add(snapshot)
+            appendFailedTestOutcome(outcome)
+            return
+        }
+        if (outcome.result == 'skipped' && recordedTestKeys.add("skip:${key}")) {
             appendEvent([
-                ts             : java.time.Instant.now().toString(),
-                type           : "TEST_FAIL",
-                displayName    : outcome.displayName,
-                outcome        : outcome.failureMessage,
-                className      : outcome.className,
-                methodName     : outcome.methodName,
-                failureMessage : outcome.failureMessage,
-                exceptionType  : outcome.exceptionType,
-                failureType    : outcome.failureType,
+                ts          : java.time.Instant.now().toString(),
+                type        : "TEST_SKIP",
+                displayName : outcome.displayName,
+                className   : outcome.className,
+                methodName  : outcome.methodName,
             ])
             return
         }
@@ -1124,6 +1166,62 @@ abstract class McpConfigurationCacheRecorderService
                 methodName  : outcome.methodName,
             ])
         }
+    }
+
+    void appendFailedTestOutcome(Map outcome) {
+        collectedTestFailures.add([
+            className      : outcome.className,
+            methodName     : outcome.methodName,
+            displayName    : outcome.displayName,
+            failureMessage : outcome.failureMessage,
+            exceptionType  : outcome.exceptionType,
+            failureType    : outcome.failureType,
+        ])
+        appendEvent(failedTestEvent(outcome))
+    }
+
+    void upgradeFailedTestOutcome(String key, Map outcome) {
+        if (McpBuildRecorderSupport.isPlaceholderExceptionType(outcome.exceptionType as String)) {
+            return
+        }
+        def index = collectedTestFailures.findIndexOf { failure ->
+            McpBuildRecorderSupport.testOutcomeKey(
+                failure.className as String,
+                failure.methodName as String,
+                failure.displayName as String,
+            ) == key
+        }
+        if (index < 0) {
+            return
+        }
+        def existing = collectedTestFailures[index]
+        if (!McpBuildRecorderSupport.isPlaceholderExceptionType(existing.exceptionType as String) &&
+            existing.exceptionType) {
+            return
+        }
+        collectedTestFailures[index] = [
+            className      : outcome.className ?: existing.className,
+            methodName     : outcome.methodName ?: existing.methodName,
+            displayName    : outcome.displayName ?: existing.displayName,
+            failureMessage : outcome.failureMessage ?: existing.failureMessage,
+            exceptionType  : outcome.exceptionType ?: existing.exceptionType,
+            failureType    : outcome.failureType ?: existing.failureType,
+        ]
+        appendEvent(failedTestEvent(collectedTestFailures[index]))
+    }
+
+    static Map failedTestEvent(Map outcome) {
+        [
+            ts             : java.time.Instant.now().toString(),
+            type           : "TEST_FAIL",
+            displayName    : outcome.displayName,
+            outcome        : outcome.failureMessage,
+            className      : outcome.className,
+            methodName     : outcome.methodName,
+            failureMessage : outcome.failureMessage,
+            exceptionType  : outcome.exceptionType,
+            failureType    : outcome.failureType,
+        ]
     }
 
     void writeFailuresSnapshot() {
