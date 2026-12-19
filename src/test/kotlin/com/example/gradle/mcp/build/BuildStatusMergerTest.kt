@@ -265,6 +265,46 @@ class BuildStatusMergerTest {
     }
 
     @Test
+    fun `merge drops finished tasks from a longer disk running list`() {
+        val memory = BuildStatusView.fromRecord(runningRecord("running-merge")).copy(
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                completedTaskCount = 1,
+                runningTaskCount = 1,
+                completedTasks = listOf(":app:processResources"),
+                runningTasks = listOf(":app:compileJava"),
+                totalEventCount = 4,
+                currentOperation = ":app:compileJava",
+            ),
+            progressAvailable = true,
+        )
+        val disk = diskView(
+            buildId = "running-merge",
+            status = BuildProgressTracker.STATUS_RUNNING,
+            stdout = CapturedStreamSnapshot(text = "", totalChars = 0),
+            buildSummary = null,
+            recordDirectory = "/tmp/record",
+            progress = progressSnapshot(
+                status = BuildProgressTracker.STATUS_RUNNING,
+                completedTaskCount = 0,
+                runningTaskCount = 2,
+                completedTasks = emptyList(),
+                runningTasks = listOf(":app:processResources", ":app:compileJava"),
+                totalEventCount = 3,
+                currentOperation = ":app:compileJava",
+            ),
+        )
+
+        val merged = BuildStatusMerger.merge(memory, disk)
+
+        merged.status shouldBe BuildProgressTracker.STATUS_RUNNING
+        merged.progress?.runningTasks shouldBe listOf(":app:compileJava")
+        merged.progress?.runningTaskCount shouldBe 1
+        merged.progress?.completedTasks shouldBe listOf(":app:processResources")
+        merged.progress?.completedTaskCount shouldBe 1
+    }
+
+    @Test
     fun `merge unions problems from disk and memory progress`() {
         val memory = failedView(
             buildId = "failed-merge",
@@ -469,7 +509,11 @@ class BuildStatusMergerTest {
 
     private fun progressSnapshot(
         status: String = BuildProgressTracker.STATUS_FAILED,
+        completedTaskCount: Int = 0,
+        runningTaskCount: Int = 0,
         failedTaskCount: Int = 0,
+        completedTasks: List<String> = emptyList(),
+        runningTasks: List<String> = emptyList(),
         failedTasks: List<String> = emptyList(),
         totalEventCount: Int = 0,
         problems: List<BuildProblemSnapshot> = emptyList(),
@@ -480,11 +524,11 @@ class BuildStatusMergerTest {
         BuildProgressSnapshot(
             status = status,
             currentOperation = currentOperation,
-            completedTaskCount = 0,
-            runningTaskCount = 0,
+            completedTaskCount = completedTaskCount,
+            runningTaskCount = runningTaskCount,
             failedTaskCount = failedTaskCount,
-            completedTasks = emptyList(),
-            runningTasks = emptyList(),
+            completedTasks = completedTasks,
+            runningTasks = runningTasks,
             failedTasks = failedTasks,
             recentEvents = recentEvents,
             totalEventCount = totalEventCount,
