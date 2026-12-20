@@ -111,6 +111,7 @@ object BuildCacheStatusCollector {
         val launcher = connection.newBuild()
             .forTasks("properties")
             .addArguments("-q")
+        com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(launcher)
         launcher.setStandardOutput(PrintStream(capture.asOutputStream(), true, Charset.defaultCharset()))
         launcher.setStandardError(PrintStream(OutputStream.nullOutputStream(), true, Charset.defaultCharset()))
         launcher.run()

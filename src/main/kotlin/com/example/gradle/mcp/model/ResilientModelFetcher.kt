@@ -223,6 +223,7 @@ internal object ResilientModelFetcher {
     ): GradleConnectionException? {
         val handler = IntermediateResultHandler(onComplete)
         val executer = register(connection.action(), handler).build().withDetailedFailure()
+        com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(executer)
         if (prepareTasks.isNotEmpty()) {
             executer.forTasks(*prepareTasks.toTypedArray())
         }

@@ -169,6 +169,7 @@ internal object JavaRuntimesCollector {
             val launcher = connection.newBuild()
                 .forTasks("javaToolchains")
                 .addArguments("-q")
+            com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(launcher)
             launcher.setStandardOutput(PrintStream(stdout, true, Charset.defaultCharset()))
             launcher.setStandardError(PrintStream(stderr, true, Charset.defaultCharset()))
             launcher.run()
