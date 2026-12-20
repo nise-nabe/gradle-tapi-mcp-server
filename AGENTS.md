@@ -89,13 +89,13 @@ Use `gh` only when no built-in tool covers the operation (for example creating a
 
 Logging goes to **stderr** only; **stdout** is reserved for MCP JSON-RPC (newline-delimited JSON).
 
-### E2E smoke test (MCP + Gradle Tooling API)
+### MCP smoke test and manual Gradle verification
 
 After `./gradlew :server:jar`, drive the server over stdio: send `initialize` → `notifications/initialized` → `tools/list` → `tools/call` for `gradle_connection_status` and `gradle_get_project_overview` with `GRADLE_PROJECT_DIR` set to a Gradle project (this repo works). Expect `connected: true`, the resolved Gradle version of the connected project (this repo: wrapper **9.9.4**), and project name `gradle-tapi-mcp-server`.
 
-`GradleTapiMcpServerLauncherSmokeTest` runs during `./gradlew build` (jar + initialize smoke). Optional local benchmark: `scripts/measure_startup.py` after `./gradlew :server:jar`.
+`GradleTapiMcpServerLauncherSmokeTest` runs during `./gradlew build` (jar + initialize smoke). It starts the packaged MCP server process for initialize/tools smoke coverage, but does not connect to a real Gradle project or start a Gradle daemon. Optional local benchmark: `scripts/measure_startup.py` after `./gradlew :server:jar`.
 
-There are no automated MCP integration tests in the repo; unit tests under `server/src/test/` do not start the MCP server or Gradle daemon.
+There are no automated MCP integration tests that connect to a real Gradle project or start a Gradle daemon. Other unit tests under `server/src/test/` mock the Tooling API.
 
 ### Services
 
