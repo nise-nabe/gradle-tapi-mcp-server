@@ -270,6 +270,7 @@ class GradleTapiMcpServerLauncherSmokeTest {
     private fun freePort(): Int = ServerSocket(0).use { it.localPort }
 
     private fun projectJar(): File {
+        System.getProperty("gradle.tapi.mcp.launcherJar")?.let { return File(it) }
         val libsDir = projectRoot().resolve("build/libs")
         val jars = libsDir.listFiles { _, name ->
             name.startsWith("gradle-tapi-mcp-server-") &&

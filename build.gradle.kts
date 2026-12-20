@@ -137,7 +137,11 @@ val launcherSmokeTest = tasks.register<Test>("launcherSmokeTest") {
     filter {
         includeTestsMatching("com.example.gradle.mcp.GradleTapiMcpServerLauncherSmokeTest")
     }
-    dependsOn(tasks.jar)
+    val launcherJar = tasks.jar.flatMap { it.archiveFile }
+    inputs.file(launcherJar)
+    doFirst {
+        systemProperty("gradle.tapi.mcp.launcherJar", launcherJar.get().asFile.absolutePath)
+    }
 }
 
 tasks.check {
