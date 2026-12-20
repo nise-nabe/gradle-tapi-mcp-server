@@ -3,8 +3,11 @@ package com.example.gradle.mcp.server
 import com.example.gradle.mcp.DefaultGradleMcpRuntime
 import com.example.gradle.mcp.build.BuildExecutionManager
 import com.example.gradle.mcp.connection.GradleConnectionManager
+import com.example.gradle.mcp.connection.SessionProjectContext
 import com.example.gradle.mcp.createGradleTapiServer
+import com.example.gradle.mcp.protocol.GradleTapiResourceKind
 import com.example.gradle.mcp.protocol.GradleTapiResourceTemplates
+import com.example.gradle.mcp.protocol.GradleTapiResourceUri
 import com.example.gradle.mcp.protocol.McpToolProfiles
 import com.example.gradle.mcp.protocol.ToolSelection
 import com.example.gradle.mcp.protocol.ToolSelectionException
@@ -14,13 +17,21 @@ import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.modelcontextprotocol.kotlin.sdk.server.ClientConnection
 import io.modelcontextprotocol.kotlin.sdk.server.Server
+import io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequest
+import io.modelcontextprotocol.kotlin.sdk.types.ReadResourceRequestParams
+import io.modelcontextprotocol.kotlin.sdk.types.TextResourceContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
+import java.lang.reflect.InvocationHandler
+import java.lang.reflect.Proxy
 
 class McpToolSelectionTest {
     @Test
@@ -136,6 +147,31 @@ class McpToolSelectionTest {
         }
     }
 
+
+    @Test
+    fun `omitted tools remain reachable through registered resources`(@TempDir project: File) {
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            seedProjectDirectories = listOf(project),
+        )
+
+        withServer(ToolSelection(listOf("minimal")), session = session) { server ->
+            server.tools.containsKey("gradle_connection_status") shouldBe false
+            val uri = GradleTapiResourceUri(project, GradleTapiResourceKind.ConnectionStatus).toUri()
+            val resource = server.resources.getValue(uri)
+
+            val result = runBlocking {
+                resource.readHandler(
+                    unusedClientConnection(),
+                    ReadResourceRequest(ReadResourceRequestParams(uri = uri)),
+                )
+            }
+
+            val text = result.contents.filterIsInstance<TextResourceContents>().single().text
+            text shouldContain "\"connected\""
+        }
+    }
+
     private fun catalogListedIn(error: ToolSelectionException): List<String> {
         val message = error.message ?: error("tool selection error has no message")
         return message.substringAfter("Valid tools: ")
@@ -149,10 +185,14 @@ class McpToolSelectionTest {
     private fun registeredToolNames(selection: ToolSelection?): Set<String> =
         withServer(selection) { server -> server.tools.keys.toSet() }
 
-    private inline fun <T> withServer(selection: ToolSelection?, block: (Server) -> T): T {
+    private inline fun <T> withServer(
+        selection: ToolSelection?,
+        session: SessionProjectContext? = null,
+        block: (Server) -> T,
+    ): T {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val server = try {
-            newServer(selection, scope)
+            newServer(selection, scope, session)
         } catch (exception: Exception) {
             scope.cancel()
             throw exception
@@ -168,13 +208,27 @@ class McpToolSelectionTest {
         }
     }
 
-    private fun newServer(selection: ToolSelection?, scope: CoroutineScope): Server {
+    private fun newServer(
+        selection: ToolSelection?,
+        scope: CoroutineScope,
+        session: SessionProjectContext?,
+    ): Server {
         val connectionManager = GradleConnectionManager()
         val runtime = DefaultGradleMcpRuntime(connectionManager, BuildExecutionManager(connectionManager))
         return createGradleTapiServer(
             runtime = runtime,
             serverScope = scope,
+            session = session ?: SessionProjectContext(),
             toolSelection = selection,
         )
     }
+
+    private fun unusedClientConnection(): ClientConnection =
+        Proxy.newProxyInstance(
+            ClientConnection::class.java.classLoader,
+            arrayOf(ClientConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                throw UnsupportedOperationException("unexpected client connection call: ${method.name}")
+            },
+        ) as ClientConnection
 }
