@@ -46,7 +46,7 @@ class BuildRecordStoreTest {
 
     @Test
     fun `launcherArguments writes stable metadata property and init script`(@TempDir projectDir: File) {
-        val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDir)
+        val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDir, "build-1").shouldNotBeNull()
         val args = store.launcherArguments(projectDir, "build-1", listOf("build"))
 
         args shouldContain "-Pmcp.launcherMetadata=${metadataFile.absolutePath}"
@@ -64,6 +64,20 @@ class BuildRecordStoreTest {
         gradleResult.status shouldBe "running"
         gradleResult.taskNames shouldBe listOf("build")
         File(recordDir, McpBuildRecordPaths.PROBLEMS_REPORT_BASELINE_FILE).isFile shouldBe true
+    }
+
+    @Test
+    fun `launcher metadata is unique per build id`(@TempDir projectDir: File) {
+        store.launcherArguments(projectDir, "build-1", listOf("build"))
+        val firstMetadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDir, "build-1").shouldNotBeNull()
+
+        store.launcherArguments(projectDir, "build-2", listOf("test"))
+        val secondMetadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDir, "build-2").shouldNotBeNull()
+
+        secondMetadataFile.parentFile.name shouldBe "_launcher"
+        (secondMetadataFile.absolutePath != firstMetadataFile.absolutePath) shouldBe true
+        decodeMcpJson<McpBuildLauncherMetadata>(firstMetadataFile.readText(StandardCharsets.UTF_8)).buildId shouldBe "build-1"
+        decodeMcpJson<McpBuildLauncherMetadata>(secondMetadataFile.readText(StandardCharsets.UTF_8)).buildId shouldBe "build-2"
     }
 
     @Test
@@ -93,7 +107,7 @@ class BuildRecordStoreTest {
         // the event log must survive, while launcher metadata is refreshed.
         val args = store.launcherArguments(projectDir, buildId, listOf(":app:test"))
 
-        McpBuildRecordPaths.launcherMetadataFile(projectDir).isFile shouldBe true
+        McpBuildRecordPaths.launcherMetadataFile(projectDir, buildId).shouldNotBeNull().isFile shouldBe true
         args.any { it.startsWith("-Pmcp.launcherMetadata=") } shouldBe true
 
         val recordDir = store.recordDirectory(projectDir, buildId).shouldNotBeNull()
