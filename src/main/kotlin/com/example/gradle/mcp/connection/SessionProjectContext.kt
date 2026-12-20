@@ -70,9 +70,14 @@ class SessionProjectContext(
         key in held || (workspace != null && ProjectDirectoryResolver.canonicalKey(workspace) == key)
     }
 
-    /** Workspace plus every project this session connected, for scoping. */
+    /**
+     * Workspace plus every project this session connected, for scoping.
+     * The workspace is listed first; reconnecting or seeding the same
+     * directory must not emit it twice.
+     */
     fun knownProjects(): List<File> = synchronized(lock) {
-        listOfNotNull(workspace) + held.values
+        (listOfNotNull(workspace) + held.values)
+            .distinctBy { ProjectDirectoryResolver.canonicalKey(it) }
     }
 
     fun onConnected(directory: File): Unit = synchronized(lock) {
