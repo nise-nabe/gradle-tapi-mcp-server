@@ -51,9 +51,51 @@ class McpConfigurationCacheRecorderFailuresTest {
         outcomes shouldHaveSize 1
         outcomes.single()["result"] shouldBe "failed"
         outcomes.single()["className"] shouldBe "com.example.FooTest"
-        outcomes.single()["methodName"] shouldBe "bar()"
+        outcomes.single()["methodName"] shouldBe "bar"
         outcomes.single()["failureType"] shouldBe "assertion"
         outcomes.single()["exceptionType"] shouldBe "org.opentest4j.AssertionFailedError"
+    }
+
+    @Test
+    fun `keeps parameterized test names with non-empty parens unchanged`(@TempDir tempDir: File) {
+        val xml = File(tempDir, "TEST-com.example.FooTest.xml")
+        xml.writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="com.example.FooTest" tests="1" failures="1">
+              <testcase name="bar(int)" classname="com.example.FooTest">
+                <failure message="boom" type="org.opentest4j.AssertionFailedError">stack</failure>
+              </testcase>
+            </testsuite>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val outcomes = supportClass.getMethod("readTestOutcomes", File::class.java)
+            .invoke(null, xml) as List<Map<String, Any?>>
+
+        outcomes.single()["methodName"] shouldBe "bar(int)"
+    }
+
+    @Test
+    fun `normalizes display name using the stripped method name`(@TempDir tempDir: File) {
+        val xml = File(tempDir, "TEST-com.example.FooTest.xml")
+        xml.writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="com.example.FooTest" tests="1" failures="1">
+              <testcase name="bar()" classname="com.example.FooTest">
+                <failure message="boom" type="org.opentest4j.AssertionFailedError">stack</failure>
+              </testcase>
+            </testsuite>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val outcomes = supportClass.getMethod("readTestOutcomes", File::class.java)
+            .invoke(null, xml) as List<Map<String, Any?>>
+
+        outcomes.single()["displayName"] shouldBe "com.example.FooTest.bar"
     }
 
     @Test

@@ -378,7 +378,10 @@ class McpBuildRecorderSupport {
 
     static Map testCaseOutcome(def testCase) {
         def className = testCase.getAttribute('classname') ?: null
-        def methodName = testCase.getAttribute('name') ?: null
+        // JUnit XML writes method names with a trailing "()" that the Tooling
+        // API omits; normalize so disk restore matches the live snapshot form.
+        def rawMethodName = testCase.getAttribute('name') ?: null
+        def methodName = rawMethodName == null ? null : normalizeTestMethodName(rawMethodName)
         if ((className == null || className.isEmpty()) && (methodName == null || methodName.isEmpty())) {
             return null
         }
