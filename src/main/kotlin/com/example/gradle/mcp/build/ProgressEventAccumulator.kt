@@ -101,7 +101,7 @@ internal object TaskProgressKey {
         taskDisplayPattern.find(displayName)?.groupValues?.get(1)?.let { return it }
         val testBody = testDisplayPattern.find(displayName)?.groupValues?.get(1)
         val key = if (testBody != null) {
-            testBody.replace(testOutcomeSuffix, "")
+            canonicalTestKeyBody(testBody.replace(testOutcomeSuffix, ""))
         } else {
             displayName
         }
@@ -112,5 +112,24 @@ internal object TaskProgressKey {
         } else {
             key
         }
+    }
+
+    /**
+     * Rewrites the Tooling API's JUnit-style `methodName()(com.example.Class)`
+     * test body to the `com.example.Class.methodName()` form that disk
+     * reconstruction writes, so live and disk running-test keys agree for the
+     * same in-flight test. Bodies without a qualified trailing class group
+     * (free-form display names) pass through unchanged.
+     */
+    private val junitStyleBody = Regex("^(.+)\\(([^()\\s]+)\\)\$")
+
+    fun canonicalTestKeyBody(body: String): String {
+        val match = junitStyleBody.find(body) ?: return body
+        val methodPart = match.groupValues[1]
+        val classPart = match.groupValues[2]
+        if (!classPart.contains('.')) {
+            return body
+        }
+        return "$classPart.$methodPart"
     }
 }
