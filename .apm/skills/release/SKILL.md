@@ -121,6 +121,7 @@ git add build.gradle.kts README.md docs/configuration.md \
   plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.codex-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.devin-plugin/plugin.json \
+  plugins/gradle-tapi-mcp/apm.yml \
   AGENTS.md apm.lock.yaml
 git commit -m "chore(release): bump version to X.Y.Z"
 git push -u origin cursor/release-X.Y.Z-<suffix>
