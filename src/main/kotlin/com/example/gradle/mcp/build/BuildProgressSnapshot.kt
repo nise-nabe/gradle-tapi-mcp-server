@@ -28,13 +28,17 @@ data class FailedTestSnapshot(
     val line: Int? = null,
     val taskPath: String? = null,
 ) {
-    fun qualifiedName(): String? =
-        when {
+    fun qualifiedName(): String? {
+        val base = when {
             className != null && methodName != null -> "$className.$methodName"
             className != null -> className
             methodName != null -> methodName
             else -> null
-        }
+        } ?: return null
+        // The same test can fail in two Gradle tasks; the task path prefix
+        // keeps failedTestNames entries unique in that case.
+        return if (taskPath.isNullOrBlank()) base else "$taskPath $base"
+    }
 
     fun toTestFailureMap(maxMessageChars: Int? = null): Map<String, Any?> =
         buildMap {
