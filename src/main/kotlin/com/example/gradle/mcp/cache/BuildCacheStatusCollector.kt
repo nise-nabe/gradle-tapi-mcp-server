@@ -17,9 +17,13 @@ object BuildCacheStatusCollector {
         lastMcpBuild: LastMcpBuildInsight?,
     ): Map<String, Any?> {
         val gradleUserHome = if (options.includeLocalCacheDetails || options.includeDeclaredProperties) {
-            connection.model(BuildEnvironment::class.java).also {
-                com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(it)
-            }.get().gradle.gradleUserHome
+            if (com.example.gradle.mcp.protocol.ToolingCancellation.hasToken()) {
+                connection.model(BuildEnvironment::class.java).also {
+                    com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(it)
+                }.get()
+            } else {
+                connection.getModel(BuildEnvironment::class.java)
+            }.gradle.gradleUserHome
         } else {
             null
         }

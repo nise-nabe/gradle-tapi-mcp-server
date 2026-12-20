@@ -16,6 +16,8 @@ import kotlin.coroutines.CoroutineContext
 internal object ToolingCancellation {
     private val current = ThreadLocal<org.gradle.tooling.CancellationTokenSource?>()
 
+    fun hasToken(): Boolean = current.get() != null
+
     fun applyTo(launcher: ConfigurableLauncher<*>) {
         current.get()?.let { launcher.withCancellationToken(it.token()) }
     }
