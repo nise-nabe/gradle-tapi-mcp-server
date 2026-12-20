@@ -176,6 +176,16 @@ object IdentifierLexer {
                 scanCode(stopAtTemplateEnd = true, initialBraceDepth = 1)
                 return
             }
+            if (i + 1 < source.length && source[i + 1] == '`') {
+                i += 2
+                val start = i
+                while (i < source.length && source[i] != '`' && !isLineTerminator(source[i])) i += 1
+                if (i > start) {
+                    sink(start, i, line, start - lineStart + 1)
+                }
+                if (i < source.length && source[i] == '`') i += 1
+                return
+            }
             if (i + 1 < source.length && isTemplateIdentifierStart(source[i + 1])) {
                 i += 1
                 val start = i
