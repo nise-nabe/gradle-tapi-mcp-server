@@ -2,6 +2,7 @@ package com.example.gradle.mcp.dependency
 
 import com.example.gradle.mcp.GradleMcpRuntime
 import com.example.gradle.mcp.connection.ProjectDirectoryResolver
+import com.example.gradle.mcp.connection.ProjectDirectoryScope
 import com.example.gradle.mcp.connection.ProjectLifecycleGuard
 import com.example.gradle.mcp.connection.SessionProjectContext
 import com.example.gradle.mcp.dependency.mcp.DependencySourceToolCatalog
@@ -42,7 +43,7 @@ fun Server.registerDependencySourceTools(scope: CoroutineScope, session: Session
         annotations = McpToolAnnotations.READ_ONLY,
     ) { args ->
         rejectUnsupportedProjectPath(args, DependencySourceToolCatalog.INDEX_STATUS_TOOL)
-        dependencySourcesResult { runtime.dependencySourcesFacade.indexStatus(args) }
+        dependencySourcesResult { runtime.dependencySourcesFacade.indexStatus(args, access) }
     }
 
     registerTool(
@@ -94,6 +95,20 @@ private class RuntimeDependencySourcesAccess(
 
     override fun <T> withConnection(projectDirectory: File, block: (ProjectConnection) -> T): T =
         runtime.connectionManager.withConnectionResult(projectDirectory, block)
+
+    override fun indexJobOwner(): Any? = session
+
+    override fun requireIndexVisible(projectDirectory: File) {
+        if (session == null) {
+            return
+        }
+        if (!ProjectDirectoryScope(runtime.connectionManager, session).isWithinBoundary(projectDirectory)) {
+            throw McpException(
+                McpErrorCode.INVALID_ARGUMENT,
+                "Index job project is not visible to this session: ${projectDirectory.path}",
+            )
+        }
+    }
 
     override fun <T> withNoActiveBuild(projectDirectory: File, block: () -> T): T =
         ProjectLifecycleGuard.withNoActiveBuild(

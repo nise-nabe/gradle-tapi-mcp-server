@@ -83,6 +83,7 @@ class DependencySourcesFacade(
                 projectDirectory = projectDirectory,
                 tokenMode = tokenMode.wireName(),
                 projectPath = projectPath,
+                ownerKey = access.indexJobOwner(),
             ) { job ->
                 indexSync(
                     request = request,
@@ -115,9 +116,22 @@ class DependencySourcesFacade(
         return normalized
     }
 
-    fun indexStatus(args: Map<String, Any>): Map<String, Any?> {
+    fun indexStatus(args: Map<String, Any>, access: DependencySourcesGradleAccess): Map<String, Any?> {
         val indexId = args.requiredString("indexId")
-        return indexJobs.statusResponse(indexId)
+        val job = indexJobs.get(indexId)
+            ?: throw IllegalArgumentException("Index job not found: $indexId")
+        val callerOwner = access.indexJobOwner()
+        val owned = callerOwner != null && job.ownerKey != null && callerOwner == job.ownerKey
+        if (!owned) {
+            try {
+                access.requireIndexVisible(job.projectDirectory)
+            } catch (error: Exception) {
+                // Same response as an unknown id: the job's existence and project
+                // must not leak across session boundaries.
+                throw IllegalArgumentException("Index job not found: $indexId")
+            }
+        }
+        return job.statusResponse()
     }
 
     private fun indexSync(

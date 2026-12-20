@@ -46,6 +46,7 @@ class DependencySourcesIndexJobs(
         projectDirectory: File,
         tokenMode: String,
         projectPath: String?,
+        ownerKey: Any? = null,
         work: (IndexJob) -> Map<String, Any?>,
     ): IndexJob {
         val projectKey = projectDirectory.canonicalFile.absolutePath
@@ -56,6 +57,7 @@ class DependencySourcesIndexJobs(
                 projectDirectory = projectDirectory.canonicalFile,
                 tokenMode = tokenMode,
                 projectPath = projectPath,
+                ownerKey = ownerKey,
             )
         val previous = claimProject(projectKey, job)
         if (previous != null) {
@@ -150,6 +152,7 @@ class IndexJob(
     val projectDirectory: File,
     val tokenMode: String,
     val projectPath: String?,
+    val ownerKey: Any? = null,
 ) {
     private val status = AtomicReference(STATUS_QUEUED)
     private val phase = AtomicReference("queued")
