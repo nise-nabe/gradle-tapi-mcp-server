@@ -5,7 +5,7 @@ import org.gradle.tooling.TestAssertionFailure
 import org.gradle.tooling.TestFailure
 import org.gradle.tooling.TestFrameworkFailure
 
-internal object TestFailureDetails {
+object TestFailureDetails {
     const val FAILURE_TYPE_ASSERTION = "assertion"
     const val FAILURE_TYPE_FRAMEWORK = "framework"
 

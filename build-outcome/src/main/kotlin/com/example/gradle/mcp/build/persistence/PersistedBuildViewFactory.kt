@@ -10,7 +10,7 @@ import com.example.gradle.mcp.build.FailureKind
 import com.example.gradle.mcp.build.TaskExecutionPlanParser
 import com.example.gradle.mcp.protocol.ProblemsSerializer
 
-internal object PersistedBuildViewFactory {
+object PersistedBuildViewFactory {
     fun fromArtifacts(
         buildId: String,
         artifacts: PersistedBuildArtifacts,

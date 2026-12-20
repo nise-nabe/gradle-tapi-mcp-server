@@ -199,7 +199,7 @@ class BuildRecordStore(
     fun listBuildIds(projectDirectory: File): List<String> =
         listBuildSortEntries(projectDirectory).map { it.buildId }
 
-    internal fun listBuildSortEntries(projectDirectory: File): List<BuildSortEntry> {
+    fun listBuildSortEntries(projectDirectory: File): List<BuildSortEntry> {
         val root = McpBuildRecordPaths.recordsRoot(projectDirectory)
         if (!root.isDirectory) {
             return emptyList()
@@ -222,7 +222,7 @@ class BuildRecordStore(
             .orEmpty()
     }
 
-    internal data class BuildSortEntry(val buildId: String, val sortEpochMillis: Long)
+    data class BuildSortEntry(val buildId: String, val sortEpochMillis: Long)
 
     private fun persistedResultSortEpoch(recordDir: File): Long {
         val mcpResult = readMcpResult(recordDir)
@@ -247,7 +247,7 @@ class BuildRecordStore(
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_RESULT_FILE) != null ||
             McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.MCP_RESULT_FILE) != null
 
-    internal fun loadListSummary(projectDirectory: File, buildId: String): BuildListEntry? {
+    fun loadListSummary(projectDirectory: File, buildId: String): BuildListEntry? {
         val recordDir = recordDirectory(projectDirectory, buildId) ?: return null
         if (!recordDir.isDirectory) {
             return null
@@ -364,7 +364,7 @@ class BuildRecordStore(
      * stale: re-reading before the write keeps those failures instead of
      * replacing the file with an older copy.
      */
-    internal fun mergeRecoveredProblemsIntoFailures(
+    fun mergeRecoveredProblemsIntoFailures(
         recordDir: File,
         recovered: List<BuildProblemSnapshot>,
     ): GradleBuildFailures {
@@ -380,19 +380,19 @@ class BuildRecordStore(
         return updated
     }
 
-    internal fun readGradleResult(recordDir: File): GradleBuildResult? =
+    fun readGradleResult(recordDir: File): GradleBuildResult? =
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_RESULT_FILE)
             ?.let { readJsonFile<GradleBuildResult>(it) }
 
-    internal fun readMcpResult(recordDir: File): McpBuildResult? =
+    fun readMcpResult(recordDir: File): McpBuildResult? =
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.MCP_RESULT_FILE)
             ?.let { readJsonFile<McpBuildResult>(it) }
 
-    internal fun readGradleFailures(recordDir: File): GradleBuildFailures? =
+    fun readGradleFailures(recordDir: File): GradleBuildFailures? =
         McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE)
             ?.let { readJsonFile<GradleBuildFailures>(it) }
 
-    internal fun readEvents(recordDir: File): List<DiskBuildEvent> {
+    fun readEvents(recordDir: File): List<DiskBuildEvent> {
         val file = McpBuildRecordPaths.safeRecordFile(recordDir, McpBuildRecordPaths.EVENTS_FILE)
             ?: return emptyList()
         val path = file.toPath().toAbsolutePath().normalize()
@@ -721,10 +721,10 @@ class BuildRecordStore(
         }
     }
 
-    internal fun cachedFileValuePaths(): Set<Path> =
+    fun cachedFileValuePaths(): Set<Path> =
         synchronized(fileValueCache) { fileValueCache.keys.toSet() }
 
-    internal fun cachedEventLogPaths(): Set<Path> =
+    fun cachedEventLogPaths(): Set<Path> =
         synchronized(eventLogCache) { eventLogCache.keys.toSet() }
 
     companion object {

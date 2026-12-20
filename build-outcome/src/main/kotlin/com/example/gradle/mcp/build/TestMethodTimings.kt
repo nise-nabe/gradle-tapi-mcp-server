@@ -168,7 +168,7 @@ private fun resultName(result: TestOperationResult): String =
  * Skips that finished earlier stay, including `@Disabled` and assumptions. Skips that
  * start at or after the request stay too.
  */
-internal fun isCancellationInterruptedSkip(
+fun isCancellationInterruptedSkip(
     result: TestOperationResult,
     cancellationRequestedAtMillis: Long?,
 ): Boolean {

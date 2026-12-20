@@ -213,14 +213,3 @@ private fun FailedTestSnapshot.toResponseMap(
         failureType?.let { put("failureType", it) }
         taskPath?.let { put("taskPath", it) }
     }
-
-/**
- * Caps a response text field at [maxChars]; the second element reports whether
- * the text was cut so callers can mark the entry as truncated.
- */
-internal fun truncateResponseText(text: String, maxChars: Int?): Pair<String, Boolean> =
-    if (maxChars == null || text.length <= maxChars) {
-        text to false
-    } else {
-        text.take(maxChars) to true
-    }

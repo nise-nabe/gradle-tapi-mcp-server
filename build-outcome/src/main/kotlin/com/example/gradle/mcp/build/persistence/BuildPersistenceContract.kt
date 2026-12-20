@@ -25,14 +25,14 @@ import java.time.Instant
  * Terminal [buildSummary]: winning terminal source only — MCP summary when MCP is terminal
  * authority; when Gradle is terminal authority, parse `stdout.log` (ignore stale MCP summary).
  */
-internal object BuildPersistenceContract {
-    internal enum class TerminalStatusSource {
+object BuildPersistenceContract {
+    enum class TerminalStatusSource {
         GRADLE,
         MCP,
         NONE,
     }
 
-    internal data class ResolvedPersistence(
+    data class ResolvedPersistence(
         val status: String,
         val terminalSource: TerminalStatusSource,
     )
@@ -128,7 +128,7 @@ internal object BuildPersistenceContract {
      * record is reclaimed once `finishedAt` + [staleGradleGracePeriod] has elapsed.
      * `startedAt` anchors the grace check when `finishedAt` is unparseable.
      */
-    internal fun isStaleGradleRunning(
+    fun isStaleGradleRunning(
         mcpResult: McpBuildResult,
         events: List<DiskBuildEvent>,
         eventsLastModified: Instant? = null,

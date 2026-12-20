@@ -33,13 +33,13 @@ object ProjectDirectoryResolver {
         bestEffortCanonical(directory).absolutePath
 
     fun sameProject(storedPath: String?, directory: File): Boolean =
-        storedPath?.let { canonicalKey(File(it)) == canonicalKey(directory) } == true
+        sameProjectDirectory(storedPath, directory)
 
     private fun workspaceDirectory(directory: File?): File? =
         directory?.takeIf { it.isDirectory }?.let(::bestEffortCanonical)
 
     internal fun bestEffortCanonical(directory: File): File =
-        runCatching { directory.canonicalFile }.getOrElse { directory.absoluteFile }
+        bestEffortCanonicalDirectory(directory)
 
     fun resolveOptional(args: Map<String, Any>, session: SessionProjectContext? = null): File? =
         args.optionalString("projectDirectory")?.let(::canonicalDirectory)

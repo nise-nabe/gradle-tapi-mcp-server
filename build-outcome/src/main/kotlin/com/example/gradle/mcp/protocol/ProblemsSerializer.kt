@@ -2,7 +2,6 @@ package com.example.gradle.mcp.protocol
 
 import com.example.gradle.mcp.build.BuildProblemSnapshot
 import com.example.gradle.mcp.build.ProblemLocationSnapshot
-import com.example.gradle.mcp.model.FailureRecords
 import org.gradle.tooling.Failure
 import org.gradle.tooling.events.FailureResult
 import org.gradle.tooling.events.problems.FileLocation
@@ -20,8 +19,10 @@ import org.gradle.tooling.events.problems.ProblemSummary
 import org.gradle.tooling.events.problems.Severity
 import org.gradle.tooling.events.problems.SingleProblemEvent
 
-internal object ProblemsSerializer {
+object ProblemsSerializer {
     private const val MAX_PROBLEM_GROUP_DEPTH = 32
+    private const val MAX_CAUSE_DEPTH = 2
+    private const val MAX_CAUSES_PER_FAILURE = 5
 
     fun fromFailureResult(result: FailureResult): List<BuildProblemSnapshot> =
         result.failures.flatMap { failure -> fromFailure(failure) }
@@ -183,12 +184,12 @@ internal object ProblemsSerializer {
                 into.add(fromProblem(problem))
             }
         }
-        if (depth >= FailureRecords.MAX_CAUSE_DEPTH) {
+        if (depth >= MAX_CAUSE_DEPTH) {
             return
         }
         runCatching {
             failure.causes.orEmpty()
-                .take(FailureRecords.MAX_CAUSES_PER_FAILURE)
+                .take(MAX_CAUSES_PER_FAILURE)
                 .forEach { cause ->
                     collectProblems(cause, into, depth + 1)
                 }

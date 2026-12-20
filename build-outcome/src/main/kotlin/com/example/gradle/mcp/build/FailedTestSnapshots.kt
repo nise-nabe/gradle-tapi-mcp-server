@@ -1,6 +1,6 @@
 package com.example.gradle.mcp.build
 
-internal object FailedTestSnapshots {
+object FailedTestSnapshots {
     const val MAX_TRACKED_FAILED_TESTS = 10
 
     /** Gradle's fallback when a composite test finish has no [org.gradle.tooling.Failure]. */
@@ -232,7 +232,7 @@ internal fun FailedTestSnapshot.fillingGapsFrom(previous: FailedTestSnapshot?): 
     )
 }
 
-internal data class FoldedTestOutcomes(
+data class FoldedTestOutcomes(
     val failedTests: List<FailedTestSnapshot>,
     val flakyTests: List<FailedTestSnapshot>,
 )

@@ -2,7 +2,7 @@ package com.example.gradle.mcp.build
 
 import java.time.Instant
 
-internal data class BuildListEntry(
+data class BuildListEntry(
     val buildId: String,
     val status: String,
     val kind: String?,

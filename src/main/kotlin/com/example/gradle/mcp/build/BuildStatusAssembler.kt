@@ -65,12 +65,13 @@ internal object BuildStatusAssembler {
         }
         view.outcome?.let { response["outcome"] = it }
 
+        val progress = view.progress
         if (
             view.progressAvailable &&
-            view.progress != null &&
+            progress != null &&
             (progressOptions.includeProgress || progressOptions.includeProblems)
         ) {
-            response.putAll(optionalProgressFields(progressOptions, view.progress, view.statusSource))
+            response.putAll(optionalProgressFields(progressOptions, progress, view.statusSource))
         }
 
         view.progress?.let { progress ->

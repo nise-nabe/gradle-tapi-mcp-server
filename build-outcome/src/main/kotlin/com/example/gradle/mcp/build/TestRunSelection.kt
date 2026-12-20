@@ -64,7 +64,7 @@ sealed interface TestRunSelection {
     }
 }
 
-internal fun TestRunSelection.validateWithTasks(tasks: List<String>): TestRunSelection {
+fun TestRunSelection.validateWithTasks(tasks: List<String>): TestRunSelection {
     when (this) {
         is TestRunSelection.Classes, is TestRunSelection.Methods -> Unit
         is TestRunSelection.Patterns -> {
@@ -87,33 +87,33 @@ internal fun TestRunSelection.validateWithTasks(tasks: List<String>): TestRunSel
     return this
 }
 
-internal fun TestRunSelection?.testClassesForReporting(): List<String> =
+fun TestRunSelection?.testClassesForReporting(): List<String> =
     when (this) {
         is TestRunSelection.Classes -> classes
         is TestRunSelection.Methods -> methods.keys.toList()
         is TestRunSelection.Patterns, null -> emptyList()
     }
 
-internal fun TestRunSelection?.testMethodsOrEmpty(): Map<String, List<String>> =
+fun TestRunSelection?.testMethodsOrEmpty(): Map<String, List<String>> =
     when (this) {
         is TestRunSelection.Methods -> methods
         else -> emptyMap()
     }
 
-internal fun TestRunSelection?.taskPathOrNull(): String? =
+fun TestRunSelection?.taskPathOrNull(): String? =
     when (this) {
         is TestRunSelection.Classes -> taskPath
         is TestRunSelection.Methods -> taskPath
         is TestRunSelection.Patterns, null -> null
     }
 
-internal fun TestRunSelection?.includePatternsOrEmpty(): List<String> =
+fun TestRunSelection?.includePatternsOrEmpty(): List<String> =
     when (this) {
         is TestRunSelection.Patterns -> patterns
         else -> emptyList()
     }
 
-internal fun MutableMap<String, Any?>.putTestRunSelection(selection: TestRunSelection?) {
+fun MutableMap<String, Any?>.putTestRunSelection(selection: TestRunSelection?) {
     val testMethods = selection.testMethodsOrEmpty()
     if (testMethods.isNotEmpty()) {
         put("testMethods", testMethods)
@@ -125,7 +125,7 @@ internal fun MutableMap<String, Any?>.putTestRunSelection(selection: TestRunSele
     }
 }
 
-internal fun MutableMap<String, Any?>.putTaskPathInferredIfNeeded(taskPathInferred: Boolean) {
+fun MutableMap<String, Any?>.putTaskPathInferredIfNeeded(taskPathInferred: Boolean) {
     if (taskPathInferred) {
         put("taskPathInferred", true)
     }
