@@ -212,7 +212,7 @@ fun Server.registerBuildTools(serverScope: CoroutineScope, session: SessionProje
         name = "gradle_cancel_build",
         description = McpToolDescriptions.CANCEL_BUILD,
         schema = cancelBuildSchema(),
-        annotations = McpToolAnnotations.WRITE,
+        annotations = McpToolAnnotations.DESTRUCTIVE,
     ) { args ->
         val projectScope = session?.let { ProjectDirectoryScope(runtime.connectionManager, it) }
             ?: ProjectDirectoryScope(runtime.connectionManager)

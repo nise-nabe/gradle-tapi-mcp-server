@@ -30,7 +30,7 @@ fun Server.registerDependencySourceTools(scope: CoroutineScope, session: Session
         name = DependencySourceToolCatalog.INDEX_TOOL,
         description = DependencySourceToolCatalog.INDEX_DESCRIPTION,
         schema = DependencySourceToolCatalog.indexSchema(),
-        annotations = McpToolAnnotations.WRITE_OPEN_WORLD,
+        annotations = McpToolAnnotations.EXECUTE,
     ) { args ->
         dependencySourcesResult { runtime.dependencySourcesFacade.index(args, access) }
     }

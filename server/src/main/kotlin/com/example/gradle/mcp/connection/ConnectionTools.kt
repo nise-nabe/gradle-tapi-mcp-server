@@ -298,7 +298,7 @@ fun Server.registerConnectionTools(scope: CoroutineScope, session: SessionProjec
         name = "gradle_disconnect",
         description = McpToolDescriptions.DISCONNECT,
         schema = disconnectSchema(),
-        annotations = McpToolAnnotations.WRITE,
+        annotations = McpToolAnnotations.DESTRUCTIVE,
     ) { args ->
         jsonResult(
             disconnectProjects(
