@@ -237,6 +237,11 @@ class BuildExecutionManager(
         // Waiting for build workers while holding the project lock can
         // deadlock: finalization re-enters that lock to drain the queue.
         runner.awaitRetiredBuildExecutors()
+        // Retiring the shared executor requires every running build to be
+        // cancellation-requested, so a healthy build on another project can
+        // skip it entirely. The disconnected project's own cancelled worker
+        // must still finish before its connection is closed.
+        runner.awaitProjectBuildWorkers(projectDirectory)
     }
 
     private fun markDisconnectBuilds(reason: String, projectDirectory: File?) {
@@ -436,8 +441,13 @@ class BuildExecutionManager(
         )
     }
 
-    internal fun seedRunningBuildForTests(record: BuildRecord) {
+    internal fun seedRunningBuildForTests(record: BuildRecord, workerActive: Boolean = false) {
         registry.records[record.id] = record
+        if (!workerActive) {
+            // Seeded records have no real worker, so there is nothing for
+            // disconnect handling to wait for.
+            record.workerFinished.countDown()
+        }
     }
 
     internal fun seedQueuedBuildForTests(record: BuildRecord, request: BuildRunRequest) {

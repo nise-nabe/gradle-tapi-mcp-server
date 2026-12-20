@@ -139,6 +139,56 @@ class ConnectionToolsTest {
     }
 
     @Test
+    fun `disconnect waits for the project build worker before closing its connection`(
+        @TempDir projectA: File,
+        @TempDir projectB: File,
+    ) {
+        val connectionManager = GradleConnectionManager()
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        val events = java.util.Collections.synchronizedList(mutableListOf<String>())
+        val connectionA = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, args ->
+                if (method.name == "close") {
+                    events.add("connectionClosed")
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        connectionManager.seedConnectionForTests(connectionA, projectA)
+        connectionManager.seedConnectionForTests(noopProjectConnection(), projectB)
+        val workerRecord = testBuildRecord(
+            id = "cancelled-worker-build",
+            tracker = runningTracker(),
+            projectDirectory = projectA.absolutePath,
+        )
+        buildExecutionManager.seedRunningBuildForTests(workerRecord, workerActive = true)
+        // A healthy build on another project keeps the shared executor from
+        // retiring, so the wait must target project A's own worker.
+        buildExecutionManager.seedRunningBuildForTests(
+            testBuildRecord(
+                id = "healthy-other-project-build",
+                tracker = runningTracker(),
+                projectDirectory = projectB.absolutePath,
+            ),
+        )
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+
+        val disconnectThread = kotlin.concurrent.thread {
+            disconnectProjects(runtime, projectA.absolutePath)
+            events.add("disconnectReturned")
+        }
+        Thread.sleep(300)
+        events.contains("connectionClosed") shouldBe false
+
+        workerRecord.workerFinished.countDown()
+        disconnectThread.join(5000)
+        disconnectThread.isAlive shouldBe false
+        events shouldBe listOf("connectionClosed", "disconnectReturned")
+    }
+
+    @Test
     fun `connection status refresh skips getModel while a build is active`() {
         val connectionManager = GradleConnectionManager()
         val buildExecutionManager = BuildExecutionManager(connectionManager)

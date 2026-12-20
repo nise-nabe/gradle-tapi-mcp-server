@@ -77,6 +77,7 @@ internal class BuildRunner(
             }
             throw throwable
         } finally {
+            record.workerFinished.countDown()
             registry.pruneCompletedBuilds()
         }
     }
@@ -523,6 +524,30 @@ internal class BuildRunner(
         oldExecutor.shutdown()
         retiredBuildExecutors.add(oldExecutor)
         return true
+    }
+
+    /**
+     * Wait for the workers of running builds matching [projectDirectory] to
+     * finish. The shared executor can only retire when every running build is
+     * cancellation-requested, so a disconnected project's cancelled worker
+     * must be awaited directly while another project's healthy build keeps
+     * the executor alive.
+     */
+    fun awaitProjectBuildWorkers(projectDirectory: File?) {
+        registry.runningRecords()
+            .filter { it.matchesProject(projectDirectory) }
+            .forEach { record ->
+                try {
+                    if (!record.workerFinished.await(5, TimeUnit.SECONDS)) {
+                        System.err.println(
+                            "Timed out waiting for build worker ${record.id} to finish during disconnect",
+                        )
+                    }
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
     }
 
     fun awaitRetiredBuildExecutors() {

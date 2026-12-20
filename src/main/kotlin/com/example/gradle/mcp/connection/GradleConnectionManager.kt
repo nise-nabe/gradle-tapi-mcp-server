@@ -113,12 +113,24 @@ class GradleConnectionManager(
      * result reports `retainedByOtherSessions`. Without a session the pooled
      * connection is closed unconditionally (legacy/test behaviour).
      */
-    fun disconnect(
+    /** A connection detached from the pool whose physical close is the caller's responsibility. */
+    data class DetachedConnection(
+        val info: ConnectionInfo,
+        val connection: ProjectConnection?,
+    )
+
+    /**
+     * Remove the connection from the pool without closing it. Disconnect
+     * handling closes the connection only after the project's build workers
+     * finish, because closing underneath a cancelled but in-flight Tooling
+     * API operation turns its cancellation into an error.
+     */
+    fun detach(
         projectDirectory: File? = null,
         session: SessionProjectContext? = null,
-    ): ConnectionInfo? {
+    ): DetachedConnection? {
         if (projectDirectory == null) {
-            return disconnectAll().lastOrNull()
+            return detachAll().lastOrNull()
         }
         val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
         var retained = false
@@ -138,16 +150,34 @@ class GradleConnectionManager(
             }
         }
         if (retained) {
-            return ConnectionInfo(
-                projectDirectory.path,
-                "disconnected",
-                retainedByOtherSessions = true,
+            return DetachedConnection(
+                ConnectionInfo(
+                    projectDirectory.path,
+                    "disconnected",
+                    retainedByOtherSessions = true,
+                ),
+                null,
             )
         }
-        removed?.let { closeQuietly(it.connection) }
         return removed?.let {
-            ConnectionInfo(it.projectDirectory.path, "disconnected", closedPooledConnection = true)
+            DetachedConnection(
+                ConnectionInfo(it.projectDirectory.path, "disconnected", closedPooledConnection = true),
+                it.connection,
+            )
         }
+    }
+
+    fun disconnect(
+        projectDirectory: File? = null,
+        session: SessionProjectContext? = null,
+    ): ConnectionInfo? {
+        val detached = detach(projectDirectory, session) ?: return null
+        detached.connection?.let { closeQuietly(it) }
+        return detached.info
+    }
+
+    fun closeDetached(connection: ProjectConnection) {
+        closeQuietly(connection)
     }
 
     /**
@@ -252,7 +282,7 @@ class GradleConnectionManager(
         }
     }
 
-    fun disconnectAll(): List<ConnectionInfo> {
+    fun detachAll(): List<DetachedConnection> {
         val removed = synchronized(pool) {
             disconnectAllEpoch++
             val snapshot = pool.values.toList()
@@ -261,8 +291,17 @@ class GradleConnectionManager(
             snapshot
         }
         return removed.map { pooled ->
-            closeQuietly(pooled.connection)
-            ConnectionInfo(pooled.projectDirectory.path, "disconnected", closedPooledConnection = true)
+            DetachedConnection(
+                ConnectionInfo(pooled.projectDirectory.path, "disconnected", closedPooledConnection = true),
+                pooled.connection,
+            )
+        }
+    }
+
+    fun disconnectAll(): List<ConnectionInfo> {
+        return detachAll().map { detached ->
+            detached.connection?.let { closeQuietly(it) }
+            detached.info
         }
     }
 
