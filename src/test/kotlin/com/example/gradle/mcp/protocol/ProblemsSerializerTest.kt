@@ -65,6 +65,53 @@ class ProblemsSerializerTest {
     }
 
     @Test
+    fun `dropCompilerMessagesCoveredByReport keeps the same error text from a file the report does not cover`() {
+        val coveredMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val uncoveredMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Bar.kt:30:7 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val reportDiagnostic = BuildProblemSnapshot(
+            label = "Kotlin compiler: UNRESOLVED_REFERENCE",
+            details = "Unresolved reference: missingName",
+            severity = "error",
+            originLocations = listOf(
+                com.example.gradle.mcp.build.ProblemLocationSnapshot(path = "/repo/src/Foo.kt", line = 12),
+            ),
+        )
+
+        val result = ProblemsSerializer.dropCompilerMessagesCoveredByReport(
+            listOf(coveredMessage, uncoveredMessage, reportDiagnostic),
+        )
+
+        result shouldBe listOf(uncoveredMessage, reportDiagnostic)
+    }
+
+    @Test
+    fun `mergedDistinct filters compiler messages covered by report diagnostics`() {
+        val compilerMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val reportDiagnostic = BuildProblemSnapshot(
+            label = "Kotlin compiler: UNRESOLVED_REFERENCE",
+            details = "Unresolved reference: missingName",
+            severity = "error",
+        )
+
+        ProblemsSerializer.mergedDistinct(listOf(compilerMessage), listOf(reportDiagnostic)) shouldBe
+            listOf(reportDiagnostic)
+        ProblemsSerializer.mergedDistinct(listOf(reportDiagnostic), listOf(compilerMessage)) shouldBe
+            listOf(reportDiagnostic)
+    }
+
+    @Test
     fun `dropCompilerMessagesCoveredByReport is a no-op without report diagnostics`() {
         val compilerMessage = BuildProblemSnapshot(
             label = "Compilation error",

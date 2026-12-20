@@ -343,9 +343,7 @@ class BuildRecordStore(
             return artifacts
         }
         val existing = artifacts.gradleFailures ?: GradleBuildFailures()
-        val mergedProblems = ProblemsSerializer.dropCompilerMessagesCoveredByReport(
-            ProblemsSerializer.mergedDistinct(existing.problems, recovered),
-        )
+        val mergedProblems = ProblemsSerializer.mergedDistinct(existing.problems, recovered)
         val updated = existing.copy(problems = mergedProblems)
         if (mergedProblems != existing.problems) {
             writeAtomically(

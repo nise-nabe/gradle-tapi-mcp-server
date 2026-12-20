@@ -69,6 +69,12 @@ internal object ProblemsSerializer {
                 }
             }
         }
+        val filtered = dropCompilerMessagesCoveredByReport(target)
+        if (filtered.size != target.size) {
+            target.clear()
+            target.addAll(filtered)
+            changed = true
+        }
         return changed
     }
 
@@ -104,21 +110,41 @@ internal object ProblemsSerializer {
     const val COMPILER_MESSAGE_LABEL = "Compilation error"
     private const val MIN_COMPILER_MESSAGE_CORE_CHARS = 8
 
-    private val kotlinCompilerLinePrefix = Regex("""^e:\s+\S+?:\d+:\d+\s+(.+)$""")
+    private val kotlinCompilerLinePrefix = Regex("""^e:\s+(\S+?):(\d+):\d+\s+(.+)$""")
 
     internal fun reportCoversCompilerMessage(
         report: BuildProblemSnapshot,
         compilerMessage: BuildProblemSnapshot,
     ): Boolean {
         val text = compilerMessage.details ?: compilerMessage.contextualLabel ?: return false
-        val core = kotlinCompilerLinePrefix.find(text.trim())?.groupValues?.get(1) ?: text.trim()
+        val lineMatch = kotlinCompilerLinePrefix.find(text.trim())
+        val core = lineMatch?.groupValues?.get(3) ?: text.trim()
         if (core.length < MIN_COMPILER_MESSAGE_CORE_CHARS) {
             return false
         }
-        return report.details?.contains(core) == true ||
+        val textCovered = report.details?.contains(core) == true ||
             report.contextualLabel?.contains(core) == true ||
             report.label.contains(core)
+        if (!textCovered) {
+            return false
+        }
+        // Two files can produce the same error text while the report covers
+        // only one of them; when both sides carry a file location, require
+        // the locations to agree so the uncovered file's error survives.
+        if (lineMatch == null || report.originLocations.isEmpty()) {
+            return true
+        }
+        val compilerFile = fileNameOf(lineMatch.groupValues[1])
+        val compilerLine = lineMatch.groupValues[2].toIntOrNull()
+        return report.originLocations.any { location ->
+            location.line == compilerLine &&
+                compilerFile != null &&
+                fileNameOf(location.path.orEmpty()) == compilerFile
+        }
     }
+
+    private fun fileNameOf(path: String): String? =
+        path.removePrefix("file://").trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() }
 
     fun toResponseMaps(problems: List<BuildProblemSnapshot>): List<Map<String, Any?>> =
         problems.map { problem ->
