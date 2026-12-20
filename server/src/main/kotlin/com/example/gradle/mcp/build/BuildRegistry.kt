@@ -16,7 +16,9 @@ import java.util.concurrent.ConcurrentHashMap
 internal class BuildRegistry {
     val records = ConcurrentHashMap<String, BuildRecord>()
     val projectQueue = ProjectBuildQueue()
-    private val lastCompletedBuildSnapshots = ConcurrentHashMap<String, CompletedBuildSnapshot>()
+    private val lastCompletedBuildSnapshotLock = Any()
+    private val lastCompletedBuildSnapshots =
+        java.util.LinkedHashMap<String, CompletedBuildSnapshot>(16, 0.75f, true)
 
     fun hasRunningBuild(projectDirectory: File? = null): Boolean =
         records.values.any { record ->
@@ -68,11 +70,13 @@ internal class BuildRegistry {
     }
 
     fun lastCompletedBuildSnapshot(projectDirectory: File): CompletedBuildSnapshot? =
-        lastCompletedBuildSnapshots[ProjectDirectoryResolver.canonicalKey(projectDirectory)]
+        synchronized(lastCompletedBuildSnapshotLock) {
+            lastCompletedBuildSnapshots[ProjectDirectoryResolver.canonicalKey(projectDirectory)]
+        }
 
     fun storeLastCompletedBuild(record: BuildRecord, outcome: String) {
         val projectDirectory = record.projectDirectory ?: return
-        lastCompletedBuildSnapshots[ProjectDirectoryResolver.canonicalKey(File(projectDirectory))] =
+        putLastCompletedSnapshot(
             CompletedBuildSnapshot(
                 buildId = record.id,
                 kind = record.kind,
@@ -82,23 +86,33 @@ internal class BuildRegistry {
                 outcome = outcome,
                 stdout = record.streams.stdoutSnapshot().text,
                 projectDirectory = record.projectDirectory,
-            )
+            ),
+        )
     }
 
     fun putLastCompletedSnapshot(snapshot: CompletedBuildSnapshot) {
         val projectDirectory = snapshot.projectDirectory ?: return
-        lastCompletedBuildSnapshots[ProjectDirectoryResolver.canonicalKey(File(projectDirectory))] = snapshot
+        synchronized(lastCompletedBuildSnapshotLock) {
+            lastCompletedBuildSnapshots[ProjectDirectoryResolver.canonicalKey(File(projectDirectory))] = snapshot
+            while (lastCompletedBuildSnapshots.size > MAX_RETAINED_COMPLETED_PROJECT_SNAPSHOTS) {
+                val eldest = lastCompletedBuildSnapshots.entries.firstOrNull()?.key ?: break
+                lastCompletedBuildSnapshots.remove(eldest)
+            }
+        }
     }
 
     fun clearLastCompletedBuilds(projectDirectory: File?) {
-        if (projectDirectory == null) {
-            lastCompletedBuildSnapshots.clear()
-        } else {
-            lastCompletedBuildSnapshots.remove(ProjectDirectoryResolver.canonicalKey(projectDirectory))
+        synchronized(lastCompletedBuildSnapshotLock) {
+            if (projectDirectory == null) {
+                lastCompletedBuildSnapshots.clear()
+            } else {
+                lastCompletedBuildSnapshots.remove(ProjectDirectoryResolver.canonicalKey(projectDirectory))
+            }
         }
     }
 
     companion object {
         private const val MAX_RETAINED_BUILDS = 10
+        private const val MAX_RETAINED_COMPLETED_PROJECT_SNAPSHOTS = 10
     }
 }
