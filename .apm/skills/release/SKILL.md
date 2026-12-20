@@ -56,6 +56,7 @@ bump PR で `server-release.json` の **version だけ**先に上げない。Git
 | `.agents/plugins/marketplace.json` | plugin `version`（このカタログに `metadata.version` は無い） |
 | `.github/plugin/marketplace.json` | marketplace `metadata.version` と plugin `version` |
 | `plugins/gradle-tapi-mcp/plugin.json` | plugin `version` |
+| `plugins/gradle-tapi-mcp/apm.yml` | `version`（plugin.json と同期必須。ずれると `apm install` が "conflicting apm.yml fields: version" で失敗する） |
 | `plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json` | plugin `version` |
 | `plugins/gradle-tapi-mcp/.codex-plugin/plugin.json` | plugin `version` |
 | `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json` | plugin `version` |
@@ -120,6 +121,7 @@ git add build.gradle.kts README.md docs/configuration.md \
   plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.codex-plugin/plugin.json \
   plugins/gradle-tapi-mcp/.devin-plugin/plugin.json \
+  plugins/gradle-tapi-mcp/apm.yml \
   AGENTS.md apm.lock.yaml
 git commit -m "chore(release): bump version to X.Y.Z"
 git push -u origin cursor/release-X.Y.Z-<suffix>
