@@ -1,7 +1,12 @@
 package com.example.gradle.mcp.server
 
+import com.example.gradle.mcp.connection.ProjectAccessPolicy
+import com.example.gradle.mcp.connection.ProjectDirectoryResolver
+import com.example.gradle.mcp.HTTP_PROJECT_DIRECTORY_HEADER
+import com.example.gradle.mcp.protocol.McpException
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpMethod
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.ApplicationCallPipeline
@@ -9,6 +14,8 @@ import io.ktor.server.application.call
 import io.ktor.server.cio.CIO
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.request.header
+import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.response.header
 import io.ktor.server.response.respondText
 import io.ktor.server.routing.RoutingContext
@@ -41,6 +48,7 @@ internal fun serveStreamableHttp(
     endpoint: HttpEndpoint,
     newServer: (RoutingContext) -> Server,
     shutdownRuntime: suspend () -> Unit,
+    projectAccessPolicy: ProjectAccessPolicy = ProjectAccessPolicy.UNRESTRICTED,
 ) {
     validateStreamableHttpBind(endpoint)
     val engine = embeddedServer(CIO, port = endpoint.port, host = endpoint.host) {
@@ -54,6 +62,28 @@ internal fun serveStreamableHttp(
                         status = HttpStatusCode.Unauthorized,
                     )
                     finish()
+                }
+            }
+        }
+        intercept(ApplicationCallPipeline.Setup) {
+            if (call.request.httpMethod == HttpMethod.Post && call.request.path() == endpoint.path) {
+                val seed = call.request.header(HTTP_PROJECT_DIRECTORY_HEADER)
+                    ?.takeIf { it.isNotBlank() }
+                if (seed != null) {
+                    val rejection = try {
+                        projectAccessPolicy.requireAllowed(ProjectDirectoryResolver.bestEffortDirectory(seed.trim()))
+                        null
+                    } catch (e: McpException) {
+                        e.message
+                    }
+                    if (rejection != null) {
+                        call.respondText(
+                            text = rejection,
+                            contentType = ContentType.Text.Plain,
+                            status = HttpStatusCode.Forbidden,
+                        )
+                        finish()
+                    }
                 }
             }
         }

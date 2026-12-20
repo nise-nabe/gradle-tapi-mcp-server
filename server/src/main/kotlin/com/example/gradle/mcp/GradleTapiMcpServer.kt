@@ -135,6 +135,7 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
                     )
                 },
                 shutdownRuntime = ::shutdownRuntime,
+                projectAccessPolicy = projectAccessPolicy,
             )
         }
     }
