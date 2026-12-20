@@ -438,6 +438,17 @@ class IdentifierLexerTest {
         idents shouldContainExactly listOf("val", "strange name", "val", "s", "strange name")
     }
 
+
+    @Test
+    fun `idents recovers after malformed short backtick templates`() {
+        val source = "val s = \"" + '$' + "`unclosed\"\n" +
+            "val After = 1\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "val", "After")
+    }
+
     @Test
     fun `java string literals do not enable template parsing`() {
         val source = "class Java {\n  String s = \"\${\";\n  void After() {}\n}\n"

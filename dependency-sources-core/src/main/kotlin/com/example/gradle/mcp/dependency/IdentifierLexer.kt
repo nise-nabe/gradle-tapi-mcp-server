@@ -171,19 +171,27 @@ object IdentifierLexer {
         }
 
         private fun scanTemplate() {
+            val dollar = i
             if (i + 1 < source.length && source[i + 1] == '{') {
                 i += 2
                 scanCode(stopAtTemplateEnd = true, initialBraceDepth = 1)
                 return
             }
             if (i + 1 < source.length && source[i + 1] == '`') {
-                i += 2
-                val start = i
-                while (i < source.length && source[i] != '`' && !isLineTerminator(source[i])) i += 1
-                if (i > start) {
-                    sink(start, i, line, start - lineStart + 1)
+                val start = dollar + 2
+                var end = start
+                while (end < source.length && source[end] != '`' && !isLineTerminator(source[end])) end += 1
+                if (end < source.length && source[end] == '`') {
+                    if (end > start) {
+                        sink(start, end, line, start - lineStart + 1)
+                    }
+                    i = end + 1
+                } else {
+                    // The template is malformed. Treat the dollar as string content so the
+                    // surrounding string can still terminate at its closing quote and later
+                    // top-level declarations remain visible to best-effort indexing.
+                    i = dollar + 1
                 }
-                if (i < source.length && source[i] == '`') i += 1
                 return
             }
             if (i + 1 < source.length && isTemplateIdentifierStart(source[i + 1])) {
