@@ -86,6 +86,36 @@ internal object BuildPersistenceContract {
     private val staleGradleGracePeriod: Duration = Duration.ofSeconds(30)
 
     /**
+     * The init script heartbeats every 15 seconds while Gradle owns the
+     * build, so a running record silent for eight intervals has no live
+     * writer: the server that started it crashed before finalizing and the
+     * daemon is gone. Two minutes is far beyond any scheduling jitter.
+     */
+    private val orphanSilenceThreshold: Duration = Duration.ofMinutes(2)
+
+    /**
+     * Whether a still-`running` record has outlived any possible writer.
+     * Never flips the status itself — the record may belong to a different
+     * live server whose heartbeats are simply not visible here — but callers
+     * can surface the suspicion instead of showing an eternal running build.
+     */
+    fun isPossiblyOrphaned(
+        status: String,
+        events: List<DiskBuildEvent>,
+        eventsLastModified: Instant?,
+        startedAt: String?,
+    ): Boolean {
+        if (status != BuildProgressTracker.STATUS_RUNNING) {
+            return false
+        }
+        val lastEventAt = events.lastOrNull()?.let { parseInstant(it.timestamp) }
+        val lastSignOfLife = listOfNotNull(lastEventAt, eventsLastModified).maxOrNull()
+            ?: startedAt?.let(::parseInstant)
+            ?: return false
+        return Instant.now().isAfter(lastSignOfLife.plus(orphanSilenceThreshold))
+    }
+
+    /**
      * Gradle `running` is stale when MCP finalized long ago and Gradle has not appended any
      * event (including init-script [ProgressEventTypes.HEARTBEAT]) at or after MCP's
      * `finishedAt` (daemon likely dead). Pre-finalize task events alone are inconclusive

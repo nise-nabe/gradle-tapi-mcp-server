@@ -55,6 +55,9 @@ internal object BuildStatusAssembler {
             response["liveProgress"] = false
             response["progressAvailable"] = view.progressAvailable
         }
+        if (view.possiblyOrphaned) {
+            response["possiblyOrphaned"] = true
+        }
         view.error?.let { response["error"] = it }
         view.failureKind?.let { kind ->
             response["failureKind"] = kind.name

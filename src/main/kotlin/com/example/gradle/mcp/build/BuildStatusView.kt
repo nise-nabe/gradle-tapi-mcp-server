@@ -22,6 +22,8 @@ data class BuildStatusView(
     val statusSource: String,
     val recordDirectory: String? = null,
     val testTimings: TestTimingSnapshot = TestTimingSnapshot.UNAVAILABLE_SNAPSHOT,
+    /** Disk-backed running record with no live writer: the owning server likely died. */
+    val possiblyOrphaned: Boolean = false,
 ) {
     val testClasses: List<String> get() = selection.testClassesForReporting()
     val testMethods: Map<String, List<String>> get() = selection.testMethodsOrEmpty()
