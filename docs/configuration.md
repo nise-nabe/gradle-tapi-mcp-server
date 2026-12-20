@@ -31,10 +31,13 @@ Point the client at the endpoint URL instead of launching a subprocess:
 ```
 
 Options (`--help` for the full list): `--transport=stdio|streamable-http` (`http` is an alias),
-`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--tools`. DNS rebinding protection is
-on by default and only allows localhost `Host`/`Origin` headers — pass `--allowed-hosts` /
-`--allowed-origins` when exposing the endpoint beyond localhost. `GRADLE_PROJECT_DIR` must be set
-in the server process environment; `env` blocks in client config only apply to `command` servers.
+`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--allow-unauthenticated-remote`,
+`--tools`. A `--host` value that does not resolve to a loopback address fails startup unless
+`--allow-unauthenticated-remote` is present. That option only acknowledges the exposure; it does not
+add authentication. DNS rebinding protection is on by default and only allows localhost `Host`/`Origin`
+headers — pass `--allowed-hosts` / `--allowed-origins` when exposing the endpoint beyond localhost.
+`GRADLE_PROJECT_DIR` must be set in the server process environment; `env` blocks in client config only
+apply to `command` servers.
 
 ### Tool registration
 

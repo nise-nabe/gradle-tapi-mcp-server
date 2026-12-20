@@ -32,6 +32,7 @@ internal fun serveStreamableHttp(
     newServer: (RoutingContext) -> Server,
     shutdownRuntime: suspend () -> Unit,
 ) {
+    validateStreamableHttpBind(endpoint)
     val engine = embeddedServer(CIO, port = endpoint.port, host = endpoint.host) {
         mcpStreamableHttp(
             path = endpoint.path,
@@ -62,10 +63,17 @@ internal fun serveStreamableHttp(
     }
 }
 
-// Loopback-only binding is the safety boundary for streamable-http: the server
+// Loopback binding is the default safety boundary for streamable-http: the server
 // has no authentication, so a reachable non-loopback bind exposes task execution
 // to the network. Unknown/unresolvable hosts count as non-loopback so the
-// warning is never silently skipped.
+// rejection is never silently skipped.
+internal fun validateStreamableHttpBind(endpoint: HttpEndpoint) {
+    require(endpoint.allowUnauthenticatedRemote || isLoopbackBindHost(endpoint.host)) {
+        "Refusing to bind unauthenticated streamable-http to non-loopback host '${endpoint.host}'. " +
+            "Bind to 127.0.0.1 or pass --allow-unauthenticated-remote."
+    }
+}
+
 internal fun isLoopbackBindHost(host: String): Boolean =
     try {
         InetAddress.getByName(host).isLoopbackAddress

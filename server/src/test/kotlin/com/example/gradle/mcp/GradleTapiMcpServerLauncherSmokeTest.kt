@@ -84,6 +84,62 @@ class GradleTapiMcpServerLauncherSmokeTest {
     }
 
     @Test
+    fun `streamable http non-loopback bind requires explicit opt-in`() {
+        val jar = projectJar()
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--transport=streamable-http",
+            "--host=0.0.0.0",
+            "--port=${freePort()}",
+        )
+            .directory(projectRoot())
+            .start()
+        try {
+            val finished = process.waitFor(30, TimeUnit.SECONDS)
+            if (!finished) {
+                fail<Nothing>("server did not exit after a non-loopback bind without opt-in")
+            }
+            process.exitValue() shouldBe 2
+            val stdout = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            val stderr = process.errorStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            stdout shouldBe ""
+            stderr shouldContain "Refusing to bind unauthenticated streamable-http to non-loopback host '0.0.0.0'"
+            stderr shouldContain "--allow-unauthenticated-remote"
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
+
+    @Test
+    fun `streamable http help succeeds without remote bind opt-in`() {
+        val jar = projectJar()
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--transport=streamable-http",
+            "--host=0.0.0.0",
+            "--help",
+        )
+            .directory(projectRoot())
+            .start()
+        try {
+            val finished = process.waitFor(30, TimeUnit.SECONDS)
+            if (!finished) {
+                fail<Nothing>("server did not exit after --help")
+            }
+            process.exitValue() shouldBe 0
+            val stdout = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            stdout shouldContain "Usage: java -jar gradle-tapi-mcp-server-<version>.jar"
+            stdout shouldContain "--allow-unauthenticated-remote"
+            stdout shouldNotContain "Refusing to bind unauthenticated streamable-http"
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
     fun `launcher serves initialize over streamable http`() {
         val jar = projectJar()
         val port = freePort()
