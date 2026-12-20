@@ -164,8 +164,9 @@ internal object JavaRuntimesCollector {
     ): List<DetectedJdk> {
         // Bounded tail capture: the toolchain report is task output and lands
         // at the end, while a misbehaving build script cannot exhaust server
-        // memory with configuration-time noise.
-        val streams = CapturingStreams()
+        // memory with configuration-time noise. The cap is generous so that
+        // even noisy output after the report rarely truncates it away.
+        val streams = CapturingStreams(maxRetainedChars = TOOLCHAINS_CAPTURE_CHARS)
         try {
             val launcher = connection.newBuild()
                 .forTasks("javaToolchains")
@@ -183,7 +184,16 @@ internal object JavaRuntimesCollector {
                 exception,
             )
         }
-        return JavaToolchainsParser.parse(streams.stdoutText())
+        val stdout = streams.stdoutSnapshot()
+        val detected = JavaToolchainsParser.parse(stdout.text)
+        if (detected.isEmpty() && stdout.totalChars > stdout.text.length) {
+            throw McpException(
+                McpErrorCode.BUILD_FAILED,
+                "javaToolchains output for ${projectDirectory.path} exceeded the capture limit and the " +
+                    "retained tail contains no toolchain entries; reduce build output verbosity and retry.",
+            )
+        }
+        return detected
     }
 
     private fun buildFailureMessage(
@@ -206,6 +216,8 @@ internal object JavaRuntimesCollector {
         }
     }
 }
+
+private const val TOOLCHAINS_CAPTURE_CHARS = 1_048_576
 
 private fun toolchainDetectionBlockedMessage(projectDirectory: File): String =
     "Cannot detect installed JDKs while a Gradle build is active for ${projectDirectory.path}. " +
