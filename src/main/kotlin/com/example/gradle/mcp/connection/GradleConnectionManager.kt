@@ -212,6 +212,7 @@ class GradleConnectionManager(
      */
     fun releaseSession(
         session: SessionProjectContext,
+        closeUnheldConnections: Boolean = true,
         preparePhysicalClose: (File) -> Unit = {},
         beforePhysicalClose: (File) -> Unit = {},
     ) {
@@ -231,7 +232,16 @@ class GradleConnectionManager(
                         }
                         if (holderSet.isEmpty()) {
                             holders.remove(key)
-                            pool.remove(key)?.connection
+                            if (closeUnheldConnections) {
+                                pool.remove(key)?.connection
+                            } else {
+                                // Shared long-lived server: the pooled
+                                // connection outlives every session. A later
+                                // session re-registers as holder through
+                                // attachHolderIfConnected and reuses the warm
+                                // connection instead of reconnecting.
+                                null
+                            }
                         } else {
                             null
                         }

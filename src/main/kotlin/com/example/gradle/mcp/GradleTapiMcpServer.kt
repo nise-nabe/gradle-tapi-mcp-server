@@ -123,6 +123,7 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
                         serverScope = serverScope,
                         session = session,
                         toolSelection = toolSelection,
+                        closeConnectionsOnLastSessionClose = false,
                     )
                 },
                 shutdownRuntime = ::shutdownRuntime,
@@ -155,6 +156,7 @@ internal fun createGradleTapiServer(
     serverScope: CoroutineScope,
     session: SessionProjectContext = SessionProjectContext(),
     toolSelection: ToolSelection? = null,
+    closeConnectionsOnLastSessionClose: Boolean = true,
 ): Server {
     runtime.connectionManager.attachAmbientHolder(session)
     val server = Server(
@@ -193,6 +195,12 @@ internal fun createGradleTapiServer(
                 beforePhysicalClose = { projectDirectory ->
                     runtime.buildExecutionManager.completeDisconnect(projectDirectory)
                 },
+                // In streamable-HTTP mode the server is a long-lived shared
+                // process: pooled Gradle connections outlive client sessions
+                // (explicit gradle_disconnect and server shutdown still close
+                // them), so reconnecting clients reuse warm connections
+                // instead of paying a reconnect per session.
+                closeUnheldConnections = closeConnectionsOnLastSessionClose,
             )
         }
     }
