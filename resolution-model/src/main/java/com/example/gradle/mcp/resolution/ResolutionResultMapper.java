@@ -93,17 +93,29 @@ public final class ResolutionResultMapper {
                     endpointKeys.add(componentKey(edge.getSelected()));
                 }
             }
+            // The resolution root always wins the first slot: even when edge
+            // endpoints alone would consume the whole cap, a truncated
+            // unfiltered graph keeps its root in components.
+            String rootKey = componentKey(resolutionResult.getRoot().getId());
             List<ResolvedComponentResult> endpoints = new ArrayList<>();
             List<ResolvedComponentResult> rest = new ArrayList<>();
+            ResolvedComponentResult rootCandidate = null;
             for (ResolvedComponentResult candidate : candidates) {
-                if (endpointKeys.contains(componentKey(candidate.getId()))) {
+                if (componentKey(candidate.getId()).equals(rootKey)) {
+                    rootCandidate = candidate;
+                } else if (endpointKeys.contains(componentKey(candidate.getId()))) {
                     endpoints.add(candidate);
                 } else {
                     rest.add(candidate);
                 }
             }
-            endpoints.addAll(rest);
-            for (ResolvedComponentResult candidate : endpoints.subList(0, componentLimit)) {
+            List<ResolvedComponentResult> ordered = new ArrayList<>();
+            if (rootCandidate != null) {
+                ordered.add(rootCandidate);
+            }
+            ordered.addAll(endpoints);
+            ordered.addAll(rest);
+            for (ResolvedComponentResult candidate : ordered.subList(0, Math.min(componentLimit, ordered.size()))) {
                 components.add(toComponent(candidate));
             }
         }
