@@ -11,6 +11,27 @@ import org.junit.jupiter.api.Test
 
 class FailedTestSnapshotsTest {
     @Test
+    fun `qualifiedNames stay unique when the same test fails in two Gradle tasks`() {
+        val inAppTest = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "boom",
+        ).copy(taskPath = ":app:test")
+        val inLibTest = inAppTest.copy(taskPath = ":lib:test")
+        val withoutTask = failedTestSnapshot(
+            className = "com.example.OtherTest",
+            methodName = "other()",
+            failureMessage = "boom",
+        )
+
+        FailedTestSnapshots.qualifiedNames(listOf(inAppTest, inLibTest, withoutTask)) shouldBe listOf(
+            ":app:test com.example.SharedTest.sameCase()",
+            ":lib:test com.example.SharedTest.sameCase()",
+            "com.example.OtherTest.other()",
+        )
+    }
+
+    @Test
     fun `mergeDistinct refreshes insertion order so takeLast keeps the most recent failure`() {
         val initialFailures = (1..11).map { index ->
             failedTestSnapshot(
