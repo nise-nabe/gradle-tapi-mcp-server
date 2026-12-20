@@ -1,6 +1,6 @@
 package com.example.gradle.mcp.build.persistence
 
-import com.example.gradle.mcp.connection.realPathResolvingSymlinks
+import com.example.gradle.mcp.util.realPathResolvingSymlinks
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path

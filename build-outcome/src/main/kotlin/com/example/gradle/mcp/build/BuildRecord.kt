@@ -1,6 +1,6 @@
 package com.example.gradle.mcp.build
 
-import com.example.gradle.mcp.connection.sameProjectDirectory
+import com.example.gradle.mcp.util.sameProjectDirectory
 import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.GradleConnector
 import java.io.File

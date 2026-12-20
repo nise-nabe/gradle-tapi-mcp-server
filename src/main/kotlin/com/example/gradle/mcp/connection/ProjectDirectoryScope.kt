@@ -1,5 +1,6 @@
 package com.example.gradle.mcp.connection
 
+import com.example.gradle.mcp.util.realPathResolvingSymlinks
 import com.example.gradle.mcp.protocol.McpErrorCode
 import com.example.gradle.mcp.protocol.McpException
 import java.io.File
