@@ -209,4 +209,260 @@ class McpConfigurationCacheRecorderFailuresTest {
             .invoke(null, "org.opentest4j.MultipleFailuresError")
         failureType shouldBe "assertion"
     }
+
+    @Test
+    fun `treats JUnit XML method names with parentheses as the same test`() {
+        val listenerKey = supportClass.getMethod(
+            "testOutcomeKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, "com.example.FooTest", "bar", "com.example.FooTest.bar")
+        val xmlKey = supportClass.getMethod(
+            "testOutcomeKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, "com.example.FooTest", "bar()", "com.example.FooTest.bar()")
+
+        listenerKey shouldBe xmlKey
+        listenerKey shouldBe "com.example.FooTest|bar|com.example.FooTest.bar"
+    }
+
+    @Test
+    fun `reads the assertion class name from Gradle test failure details`() {
+        val result = TestResultStub(
+            exception = RuntimeException("fallback"),
+            failures = listOf(
+                mapOf(
+                    "details" to mapOf(
+                        "className" to "org.opentest4j.AssertionFailedError",
+                        "assertionFailure" to true,
+                    ),
+                ),
+            ),
+        )
+
+        val exceptionType = supportClass.methods
+            .single { it.name == "exceptionTypeFromTestResult" }
+            .invoke(null, result)
+        val failureType = supportClass.methods
+            .single { it.name == "failureTypeFromTestResult" }
+            .invoke(null, result)
+
+        exceptionType shouldBe "org.opentest4j.AssertionFailedError"
+        failureType shouldBe "assertion"
+    }
+
+    @Test
+    fun `keeps XML fallback for a later test when only an earlier test finished`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "first()", "first()")
+
+        val firstCovered = xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
+            finishedTestKeys,
+            ":test",
+        )
+        val laterCovered = xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
+            finishedTestKeys,
+            ":test",
+        )
+
+        firstCovered shouldBe true
+        laterCovered shouldBe false
+    }
+
+    @Test
+    fun `keeps XML fallback for an unfinished test after another test in the class finishes`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "first()", "first()")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "later()"),
+            finishedTestKeys,
+            ":test",
+        ) shouldBe false
+    }
+
+    @Test
+    fun `does not treat another task's finished test as XML coverage`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":app:test", "com.example.FooTest", "first()", "first()")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "first()"),
+            finishedTestKeys,
+            ":lib:test",
+        ) shouldBe false
+    }
+
+    @Test
+    fun `matches listener display names to JUnit XML method names`() {
+        val finishedTestKeys = linkedSetOf<String>()
+        supportClass.getMethod(
+            "rememberListenerTest",
+            Set::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, finishedTestKeys, ":test", "com.example.FooTest", "named()", "custom display")
+
+        xmlOutcomeCovered(
+            mapOf("className" to "com.example.FooTest", "methodName" to "custom display"),
+            finishedTestKeys,
+            ":test",
+        ) shouldBe true
+    }
+
+    @Test
+    fun `derives a nested test task path from a JUnit XML file`(@TempDir projectDir: File) {
+        val xml = File(projectDir, "app/build/test-results/test/TEST-com.example.FooTest.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText("<testsuite/>")
+
+        val taskPath = supportClass.getMethod(
+            "taskPathForTestResultXml",
+            File::class.java,
+            File::class.java,
+        ).invoke(null, projectDir, xml)
+
+        taskPath shouldBe ":app:test"
+    }
+
+    @Test
+    fun `derives a test task path when the build directory is not named build`(@TempDir projectDir: File) {
+        val xml = File(projectDir, "app/out/test-results/test/TEST-com.example.FooTest.xml")
+        xml.parentFile.mkdirs()
+        xml.writeText("<testsuite/>")
+
+        val taskPath = supportClass.getMethod(
+            "taskPathForTestResultXml",
+            File::class.java,
+            File::class.java,
+        ).invoke(null, projectDir, xml)
+
+        taskPath shouldBe ":app:test"
+    }
+
+    @Test
+    fun `owns included-build task paths only for the recording build`() {
+        val owns = supportClass.getMethod(
+            "ownsTaskPath",
+            String::class.java,
+            Collection::class.java,
+            String::class.java,
+        )
+
+        owns.invoke(null, ":", listOf("included"), ":lib:test") shouldBe true
+        owns.invoke(null, ":", listOf("included"), ":included:lib:test") shouldBe false
+        owns.invoke(null, ":", listOf("included"), ":buildSrc:jar") shouldBe false
+        owns.invoke(null, ":", emptyList<String>(), ":buildSrc:compileJava") shouldBe false
+        owns.invoke(null, ":included", emptyList<String>(), ":included:lib:test") shouldBe true
+        owns.invoke(null, ":included", emptyList<String>(), ":app:test") shouldBe false
+        owns.invoke(null, ":buildSrc", emptyList<String>(), ":buildSrc:jar") shouldBe true
+        owns.invoke(null, ":buildSrc", emptyList<String>(), ":app:classes") shouldBe false
+    }
+
+    @Test
+    fun `keeps the same test outcome from two Gradle tasks`() {
+        val appKey = supportClass.getMethod(
+            "recordedTestKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, ":app:test", "com.example.SharedTest", "sameCase()", "com.example.SharedTest.sameCase()")
+        val libKey = supportClass.getMethod(
+            "recordedTestKey",
+            String::class.java,
+            String::class.java,
+            String::class.java,
+            String::class.java,
+        ).invoke(null, ":lib:test", "com.example.SharedTest", "sameCase()", "com.example.SharedTest.sameCase()")
+
+        appKey shouldBe ":app:test|com.example.SharedTest|sameCase|com.example.SharedTest.sameCase"
+        libKey shouldBe ":lib:test|com.example.SharedTest|sameCase|com.example.SharedTest.sameCase"
+
+        @Suppress("UNCHECKED_CAST")
+        val merged = supportClass.getMethod("mergeTestFailureLists", List::class.java, List::class.java)
+            .invoke(
+                null,
+                listOf(
+                    mapOf(
+                        "taskPath" to ":app:test",
+                        "className" to "com.example.SharedTest",
+                        "methodName" to "sameCase()",
+                        "displayName" to "com.example.SharedTest.sameCase()",
+                        "failureMessage" to "app-fail",
+                    ),
+                ),
+                listOf(
+                    mapOf(
+                        "taskPath" to ":lib:test",
+                        "className" to "com.example.SharedTest",
+                        "methodName" to "sameCase()",
+                        "displayName" to "com.example.SharedTest.sameCase()",
+                        "failureMessage" to "lib-fail",
+                    ),
+                ),
+            ) as List<Map<String, Any?>>
+
+        merged shouldHaveSize 2
+        merged.map { it["failureMessage"] } shouldBe listOf("app-fail", "lib-fail")
+    }
+
+    @Test
+    fun `treats Gradle placeholder exception types as upgradeable`() {
+        val placeholder = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
+            .invoke(null, "org.gradle.internal.serialize.PlaceholderAssertionError")
+        val real = supportClass.getMethod("isPlaceholderExceptionType", String::class.java)
+            .invoke(null, "org.opentest4j.AssertionFailedError")
+
+        placeholder shouldBe true
+        real shouldBe false
+    }
+
+    private fun xmlOutcomeCovered(
+        outcome: Map<String, String>,
+        finishedTestKeys: Set<String>,
+        taskPath: String,
+    ): Boolean =
+        supportClass.getMethod(
+            "xmlOutcomeCoveredByListener",
+            Map::class.java,
+            Set::class.java,
+            String::class.java,
+        ).invoke(null, outcome, finishedTestKeys, taskPath) as Boolean
+}
+
+private class TestResultStub(
+    private val exception: RuntimeException,
+    private val failures: List<Map<String, Any?>>,
+) {
+    fun getException(): RuntimeException = exception
+    fun getFailures(): List<Map<String, Any?>> = failures
 }

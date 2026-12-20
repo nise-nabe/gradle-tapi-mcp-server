@@ -63,6 +63,7 @@ internal object TestProgressDetailsExtractor {
             failureMessage = failureMessage,
             exceptionType = exceptionType,
             failureType = failureType,
+            taskPath = event.descriptor?.let(::taskPathFromDescriptor),
         ).takeUnlessBlank()
     }
 
@@ -95,6 +96,7 @@ internal object TestProgressDetailsExtractor {
             failureMessage = failureMessage,
             exceptionType = exceptionType,
             failureType = failureType,
+            taskPath = (map["taskPath"] as? String)?.takeIf { it.isNotBlank() },
         ).takeUnlessBlank()
     }
 }
@@ -111,7 +113,8 @@ internal fun TestProgressDetailsSnapshot.takeUnlessBlank(): TestProgressDetailsS
         sourceColumn == null &&
         failureMessage == null &&
         exceptionType == null &&
-        failureType == null
+        failureType == null &&
+        taskPath == null
     ) {
         null
     } else {

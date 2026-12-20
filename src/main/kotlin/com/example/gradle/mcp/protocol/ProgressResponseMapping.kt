@@ -195,6 +195,7 @@ private fun TestProgressDetailsSnapshot.toResponseMap(
             if (truncated) put("failureMessageTruncated", true)
         }
         failureType?.let { put("failureType", it) }
+        taskPath?.let { put("taskPath", it) }
     }
 
 private fun FailedTestSnapshot.toResponseMap(
@@ -210,6 +211,7 @@ private fun FailedTestSnapshot.toResponseMap(
             if (truncated) put("failureMessageTruncated", true)
         }
         failureType?.let { put("failureType", it) }
+        taskPath?.let { put("taskPath", it) }
     }
 
 /**

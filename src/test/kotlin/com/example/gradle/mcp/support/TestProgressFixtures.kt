@@ -23,6 +23,7 @@ internal fun testFailProgressEvent(
     methodName: String,
     failureMessage: String,
     timestamp: String = TEST_ISO_START,
+    taskPath: String? = null,
 ): ProgressEventSnapshot =
     ProgressEventSnapshot(
         timestamp = timestamp,
@@ -33,5 +34,6 @@ internal fun testFailProgressEvent(
             className = className,
             methodName = methodName,
             failureMessage = failureMessage,
+            taskPath = taskPath,
         ),
     )

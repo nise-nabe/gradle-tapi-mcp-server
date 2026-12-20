@@ -10,6 +10,9 @@ class McpBuildInitScriptProviderTest {
         val script = readResource("/mcp-build-recorder.init.gradle")
 
         script shouldContain "projectDirectoryFromMetadataPath(gradle.ext.mcpLauncherMetadataPath)"
+        script shouldContain "mcpProjectProperty(\"mcp.launcherMetadata\")"
+        script shouldContain "mcpProjectProperty(\"mcp.ccInitScript\")"
+        script shouldContain "taskPath    : recordedPath"
         script shouldNotContain "gradle.rootProject.projectDir"
     }
 
@@ -58,7 +61,11 @@ class McpBuildInitScriptProviderTest {
         script shouldContain "readProblemsReportBaseline"
         script shouldContain "currentProblemsReportFiles"
         script shouldContain "problems-report-recovered"
-        script shouldNotContain "addTestListener"
+        script shouldContain "\"TASK_START\""
+        script shouldContain "\"TEST_START\""
+        script shouldContain "recordTaskStart"
+        script shouldContain "addTestListener"
+        script shouldContain "ownsTaskPath"
     }
 
     @Test

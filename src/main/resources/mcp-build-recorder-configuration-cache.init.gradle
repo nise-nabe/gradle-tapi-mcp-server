@@ -2,8 +2,13 @@ import org.gradle.api.flow.FlowAction
 import org.gradle.api.flow.FlowParameters
 import org.gradle.api.flow.FlowProviders
 import org.gradle.api.flow.FlowScope
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestDescriptor
+import org.gradle.api.tasks.testing.TestListener
+import org.gradle.api.tasks.testing.TestResult
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.build.event.BuildEventsListenerRegistry
@@ -119,6 +124,140 @@ class McpBuildRecorderSupport {
         } catch (Exception ignored) {
             java.nio.file.Files.deleteIfExists(tmp)
             target.withWriter('UTF-8') { writer -> writer.write(json) }
+        }
+    }
+
+    static String testOutcomeKey(String className, String methodName, String displayName) {
+        return "${className ?: ''}|${normalizeTestMethodName(methodName)}|${normalizeTestDisplayName(displayName)}"
+    }
+
+    static String recordedTestKey(String taskPath, String className, String methodName, String displayName) {
+        return "${taskPath ?: ''}|${testOutcomeKey(className, methodName, displayName)}"
+    }
+
+    static String normalizeTestMethodName(String methodName) {
+        return stripTrailingEmptyParens(methodName)
+    }
+
+    static String normalizeTestDisplayName(String displayName) {
+        return stripTrailingEmptyParens(displayName)
+    }
+
+    static String stripTrailingEmptyParens(String value) {
+        if (value == null) {
+            return ''
+        }
+        return value.endsWith('()') ? value.substring(0, value.length() - 2) : value
+    }
+
+    static String testDisplayName(String className, String methodName) {
+        [className, methodName].findAll { it }.join('.')
+    }
+
+    static String listenerTestKey(String taskPath, String className, String testName) {
+        return "${taskPath ?: ''}|${className ?: ''}|${normalizeTestMethodName(testName)}"
+    }
+
+    static void rememberListenerTest(Set keys, String taskPath, String className, String methodName, String displayName) {
+        if (!className) {
+            return
+        }
+        if (methodName) {
+            keys.add(listenerTestKey(taskPath, className, methodName))
+        }
+        if (displayName) {
+            keys.add(listenerTestKey(taskPath, className, displayName))
+        }
+    }
+
+    static boolean xmlOutcomeCoveredByListener(Map outcome, Set finishedTestKeys, String taskPath) {
+        def className = outcome?.className as String
+        def methodName = outcome?.methodName as String
+        return className && methodName && finishedTestKeys?.contains(listenerTestKey(taskPath, className, methodName))
+    }
+
+    static String taskPathForTestResultXml(File projectDirectory, File xmlFile) {
+        if (projectDirectory == null || xmlFile == null) {
+            return null
+        }
+        def current = xmlFile.parentFile
+        while (current != null) {
+            if (current.name == 'test-results') {
+                def taskDir = xmlFile.parentFile
+                while (taskDir != null && taskDir.parentFile != current) {
+                    taskDir = taskDir.parentFile
+                }
+                def taskName = taskDir?.name
+                def buildDir = current.parentFile
+                def moduleDir = buildDir?.parentFile
+                if (!taskName || moduleDir == null) {
+                    return null
+                }
+                def projectPath = projectDirectory.canonicalFile.toPath()
+                def modulePath = moduleDir.canonicalFile.toPath()
+                if (modulePath == projectPath) {
+                    return ":${taskName}"
+                }
+                if (!modulePath.startsWith(projectPath)) {
+                    return null
+                }
+                def relative = projectPath.relativize(modulePath).toString().replace(File.separator, ':')
+                return relative ? ":${relative}:${taskName}" : ":${taskName}"
+            }
+            current = current.parentFile
+        }
+        return null
+    }
+
+    static boolean isPlaceholderExceptionType(String exceptionType) {
+        return exceptionType != null && exceptionType.startsWith('org.gradle.internal.serialize.Placeholder')
+    }
+
+    static String exceptionTypeFromTestResult(def result) {
+        def detailsType = firstFailureDetail(result, 'className')
+        if (detailsType instanceof String && detailsType.trim()) {
+            return detailsType.trim()
+        }
+        return result?.exception?.class?.name
+    }
+
+    static String failureTypeFromTestResult(def result) {
+        def details = firstFailureDetails(result)
+        if (details != null) {
+            try {
+                if (details.assertionFailure) {
+                    return 'assertion'
+                }
+                if (details.frameworkFailure) {
+                    return 'framework'
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return testFailureTypeFromException(exceptionTypeFromTestResult(result))
+    }
+
+    static def firstFailureDetails(def result) {
+        try {
+            def failures = result?.failures
+            if (failures == null || failures.isEmpty()) {
+                return null
+            }
+            return failures[0]?.details
+        } catch (Exception ignored) {
+            return null
+        }
+    }
+
+    static def firstFailureDetail(def result, String property) {
+        def details = firstFailureDetails(result)
+        if (details == null) {
+            return null
+        }
+        try {
+            return details."$property"
+        } catch (Exception ignored) {
+            return null
         }
     }
 
@@ -577,6 +716,65 @@ class McpBuildRecorderSupport {
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
 
+    static String buildIdentityPath(def gradle) {
+        try {
+            def identity = gradle?.identityPath?.toString()
+            if (identity) {
+                return identity
+            }
+        } catch (Exception ignored) {
+        }
+        return ':'
+    }
+
+    static List<String> includedBuildNames(def gradle) {
+        def names = []
+        try {
+            names.addAll((gradle?.includedBuilds ?: []).collect { it.name }.findAll { it })
+        } catch (Exception ignored) {
+        }
+        // gradle.includedBuilds omits the implicit buildSrc nested build.
+        if (buildIdentityPath(gradle) == ':' && !names.contains('buildSrc')) {
+            names.add('buildSrc')
+        }
+        return names
+    }
+
+    static String compositeTaskPath(def gradle, String taskPath) {
+        if (taskPath == null) {
+            return null
+        }
+        def identity = buildIdentityPath(gradle)
+        if (identity == ':' || identity.isEmpty()) {
+            return taskPath
+        }
+        if (taskPath == identity || taskPath.startsWith(identity + ':')) {
+            return taskPath
+        }
+        if (taskPath == ':') {
+            return identity
+        }
+        return taskPath.startsWith(':') ? identity + taskPath : "${identity}:${taskPath}"
+    }
+
+    static boolean ownsTaskPath(String identityPath, Collection includedBuildNames, String taskPath) {
+        if (taskPath == null) {
+            return true
+        }
+        def identity = identityPath ?: ':'
+        if (identity != ':') {
+            return taskPath == identity || taskPath.startsWith(identity + ':')
+        }
+        def nested = []
+        nested.addAll(includedBuildNames ?: [])
+        if (!nested.contains('buildSrc')) {
+            nested.add('buildSrc')
+        }
+        return !nested.any { name ->
+            name && (taskPath == ":${name}" || taskPath.startsWith(":${name}:"))
+        }
+    }
+
     static Map readProblemsReportBaseline(String dirPath) {
         def file = new File(dirPath, "problems-report-baseline.json")
         if (!file.isFile()) {
@@ -761,7 +959,12 @@ class McpBuildRecorderSupport {
         def merged = []
         def seen = new LinkedHashSet<String>()
         ((existing ?: []) + (additions ?: [])).each { failure ->
-            def key = "${failure?.className ?: ''}|${failure?.methodName ?: ''}|${failure?.displayName ?: ''}"
+            def key = recordedTestKey(
+                failure?.taskPath as String,
+                failure?.className as String,
+                failure?.methodName as String,
+                failure?.displayName as String,
+            )
             if (seen.add(key)) {
                 merged.add(failure)
             }
@@ -805,6 +1008,8 @@ abstract class McpConfigurationCacheRecorderService
 
     interface Params extends BuildServiceParameters {
         Property<String> getLauncherMetadataPath()
+        Property<String> getBuildIdentityPath()
+        ListProperty<String> getIncludedBuildNames()
     }
 
     private static final long HEARTBEAT_INTERVAL_MS = 15_000L
@@ -814,6 +1019,8 @@ abstract class McpConfigurationCacheRecorderService
     private final List<Map> collectedProblems = Collections.synchronizedList(new ArrayList<Map>())
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Set<String> listenerFinishedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
+    private final Map<String, String> testXmlDirs = Collections.synchronizedMap(new LinkedHashMap<String, String>())
     private volatile boolean sawFailedTask
 
     Map launcherContext() {
@@ -832,7 +1039,7 @@ abstract class McpConfigurationCacheRecorderService
         McpBuildRecorderSupport.appendEvent(launcherContext().recordDirPath, event)
     }
 
-    void startHeartbeatIfNeeded() {
+    synchronized void startHeartbeatIfNeeded() {
         if (heartbeatTimer != null) {
             return
         }
@@ -859,6 +1066,13 @@ abstract class McpConfigurationCacheRecorderService
         }
         startHeartbeatIfNeeded()
         TaskFinishEvent finish = (TaskFinishEvent) event
+        if (!McpBuildRecorderSupport.ownsTaskPath(
+            parameters.buildIdentityPath.getOrElse(':'),
+            parameters.includedBuildNames.getOrElse([]),
+            finish.descriptor.taskPath,
+        )) {
+            return
+        }
         def result = finish.result
         def type = "TASK_SUCCESS"
         def outcome = null
@@ -935,14 +1149,10 @@ abstract class McpConfigurationCacheRecorderService
 
     void recordTestOutcomes(String taskPath, boolean taskFailed) {
         def context = launcherContext()
-        def xmlFiles = McpBuildRecorderSupport.testResultXmlFiles(
-            projectDirectory(),
-            taskPath,
-            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
-        )
+        def xmlFiles = xmlFilesForTask(taskPath, McpBuildRecorderSupport.startedAtMillis(context.recordDirPath))
         xmlFiles.each { xmlFile ->
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordTestOutcome(outcome, taskFailed)
+                this.recordXmlTestOutcome(outcome, taskFailed, taskPath)
             }
         }
     }
@@ -953,41 +1163,198 @@ abstract class McpConfigurationCacheRecorderService
         if (gradleResult?.status != 'failed' && !sawFailedTask) {
             return
         }
+        def startedAt = McpBuildRecorderSupport.startedAtMillis(context.recordDirPath)
+        if (!testXmlDirs.isEmpty()) {
+            testXmlDirs.each { dirPath, taskPath ->
+                def xmlFiles = []
+                McpBuildRecorderSupport.collectXmlFiles(new File(dirPath), xmlFiles, startedAt, 0)
+                xmlFiles.each { xmlFile ->
+                    McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
+                        this.recordXmlTestOutcome(outcome, true, taskPath)
+                    }
+                }
+            }
+            return
+        }
+        def projectDir = projectDirectory()
         McpBuildRecorderSupport.allTestResultXmlFiles(
-            projectDirectory(),
-            McpBuildRecorderSupport.startedAtMillis(context.recordDirPath),
+            projectDir,
+            startedAt,
         ).each { xmlFile ->
+            def taskPath = McpBuildRecorderSupport.taskPathForTestResultXml(projectDir, xmlFile)
             McpBuildRecorderSupport.readTestOutcomes(xmlFile).each { outcome ->
-                this.recordTestOutcome(outcome, true)
+                this.recordXmlTestOutcome(outcome, true, taskPath)
             }
         }
     }
 
-    void recordTestOutcome(Map outcome, boolean taskFailed) {
-        def key = "${outcome.className ?: ''}|${outcome.methodName ?: ''}|${outcome.displayName ?: ''}"
+    List xmlFilesForTask(String taskPath, Long startedAt) {
+        def remembered = testXmlDirs.find { it.value == taskPath }?.key
+        if (remembered) {
+            def xmlFiles = []
+            McpBuildRecorderSupport.collectXmlFiles(new File(remembered), xmlFiles, startedAt, 0)
+            return xmlFiles
+        }
+        return McpBuildRecorderSupport.testResultXmlFiles(projectDirectory(), taskPath, startedAt)
+    }
+
+    void rememberTestXmlDir(Test task, String taskPath) {
+        try {
+            def dir = null
+            try {
+                dir = task.reports.junitXml.outputLocation.get().asFile
+            } catch (Exception ignored) {
+                try {
+                    dir = task.reports.junitXml.destination
+                } catch (Exception ignoredAgain) {
+                    dir = null
+                }
+            }
+            if (dir != null && taskPath) {
+                testXmlDirs[dir.canonicalFile.absolutePath] = taskPath
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    void recordTaskStart(String taskPath) {
+        try {
+            startHeartbeatIfNeeded()
+            appendEvent([
+                ts          : java.time.Instant.now().toString(),
+                type        : "TASK_START",
+                displayName : taskPath,
+            ])
+        } catch (Exception ignored) {
+        }
+    }
+
+    void attachTestListener(Test task, String taskPath = null) {
+        def recorder = this
+        def recordedTaskPath = taskPath ?: task.path
+        rememberTestXmlDir(task, recordedTaskPath)
+        task.addTestListener(new TestListener() {
+            @Override
+            void beforeSuite(TestDescriptor descriptor) {}
+
+            @Override
+            void afterSuite(TestDescriptor descriptor, TestResult result) {}
+
+            @Override
+            void beforeTest(TestDescriptor descriptor) {
+                recorder.recordTestStart(descriptor, recordedTaskPath)
+            }
+
+            @Override
+            void afterTest(TestDescriptor descriptor, TestResult result) {
+                recorder.recordTestFinish(descriptor, result, recordedTaskPath)
+            }
+        })
+    }
+
+    void recordTestStart(TestDescriptor descriptor, String taskPath) {
+        try {
+            startHeartbeatIfNeeded()
+            def className = descriptor.className
+            def methodName = descriptor.name
+            appendEvent([
+                ts          : java.time.Instant.now().toString(),
+                type        : "TEST_START",
+                displayName : McpBuildRecorderSupport.testDisplayName(className, methodName),
+                className   : className,
+                methodName  : methodName,
+                taskPath    : taskPath,
+            ])
+        } catch (Exception ignored) {
+        }
+    }
+
+    void recordTestFinish(TestDescriptor descriptor, TestResult result, String taskPath) {
+        try {
+            def className = descriptor.className
+            def methodName = descriptor.name
+            def displayName = McpBuildRecorderSupport.testDisplayName(className, methodName)
+            if (result.resultType == TestResult.ResultType.FAILURE) {
+                def exception = result.exception
+                def exceptionType = McpBuildRecorderSupport.exceptionTypeFromTestResult(result)
+                recordTestOutcome([
+                    result         : 'failed',
+                    className      : className,
+                    methodName     : methodName,
+                    displayName    : displayName,
+                    failureMessage : exception?.message,
+                    exceptionType  : exceptionType,
+                    failureType    : McpBuildRecorderSupport.failureTypeFromTestResult(result),
+                ], true, taskPath)
+            } else if (result.resultType == TestResult.ResultType.SKIPPED) {
+                recordTestOutcome([
+                    result      : 'skipped',
+                    className   : className,
+                    methodName  : methodName,
+                    displayName : displayName,
+                ], false, taskPath)
+            } else {
+                recordTestOutcome([
+                    result      : 'succeeded',
+                    className   : className,
+                    methodName  : methodName,
+                    displayName : displayName,
+                ], false, taskPath)
+            }
+            McpBuildRecorderSupport.rememberListenerTest(
+                listenerFinishedTestKeys,
+                taskPath,
+                className,
+                methodName,
+                descriptor.displayName,
+            )
+        } catch (Exception ignored) {
+        }
+    }
+
+    void recordXmlTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
+        if (McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
+            outcome,
+            listenerFinishedTestKeys,
+            taskPath,
+        )) {
+            if (outcome.result == 'failed') {
+                def key = McpBuildRecorderSupport.recordedTestKey(
+                    taskPath,
+                    outcome.className as String,
+                    outcome.methodName as String,
+                    outcome.displayName as String,
+                )
+                upgradeFailedTestOutcome(key, outcome, taskPath)
+            }
+            return
+        }
+        recordTestOutcome(outcome, taskFailed, taskPath)
+    }
+
+    void recordTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
+        def key = McpBuildRecorderSupport.recordedTestKey(
+            taskPath,
+            outcome.className as String,
+            outcome.methodName as String,
+            outcome.displayName as String,
+        )
         if (outcome.result == 'failed') {
             if (!recordedTestKeys.add("fail:${key}")) {
+                upgradeFailedTestOutcome(key, outcome, taskPath)
                 return
             }
-            def snapshot = [
-                className      : outcome.className,
-                methodName     : outcome.methodName,
-                displayName    : outcome.displayName,
-                failureMessage : outcome.failureMessage,
-                exceptionType  : outcome.exceptionType,
-                failureType    : outcome.failureType,
-            ]
-            collectedTestFailures.add(snapshot)
+            appendFailedTestOutcome(outcome, taskPath)
+            return
+        }
+        if (outcome.result == 'skipped' && recordedTestKeys.add("skip:${key}")) {
             appendEvent([
-                ts             : java.time.Instant.now().toString(),
-                type           : "TEST_FAIL",
-                displayName    : outcome.displayName,
-                outcome        : outcome.failureMessage,
-                className      : outcome.className,
-                methodName     : outcome.methodName,
-                failureMessage : outcome.failureMessage,
-                exceptionType  : outcome.exceptionType,
-                failureType    : outcome.failureType,
+                ts          : java.time.Instant.now().toString(),
+                type        : "TEST_SKIP",
+                displayName : outcome.displayName,
+                className   : outcome.className,
+                methodName  : outcome.methodName,
+                taskPath    : taskPath,
             ])
             return
         }
@@ -998,8 +1365,69 @@ abstract class McpConfigurationCacheRecorderService
                 displayName : outcome.displayName,
                 className   : outcome.className,
                 methodName  : outcome.methodName,
+                taskPath    : taskPath,
             ])
         }
+    }
+
+    void appendFailedTestOutcome(Map outcome, String taskPath) {
+        collectedTestFailures.add([
+            taskPath       : taskPath,
+            className      : outcome.className,
+            methodName     : outcome.methodName,
+            displayName    : outcome.displayName,
+            failureMessage : outcome.failureMessage,
+            exceptionType  : outcome.exceptionType,
+            failureType    : outcome.failureType,
+        ])
+        appendEvent(failedTestEvent(outcome + [taskPath: taskPath]))
+    }
+
+    void upgradeFailedTestOutcome(String key, Map outcome, String taskPath) {
+        if (McpBuildRecorderSupport.isPlaceholderExceptionType(outcome.exceptionType as String)) {
+            return
+        }
+        def index = collectedTestFailures.findIndexOf { failure ->
+            McpBuildRecorderSupport.recordedTestKey(
+                failure.taskPath as String,
+                failure.className as String,
+                failure.methodName as String,
+                failure.displayName as String,
+            ) == key
+        }
+        if (index < 0) {
+            return
+        }
+        def existing = collectedTestFailures[index]
+        if (!McpBuildRecorderSupport.isPlaceholderExceptionType(existing.exceptionType as String) &&
+            existing.exceptionType) {
+            return
+        }
+        collectedTestFailures[index] = [
+            taskPath       : existing.taskPath ?: taskPath,
+            className      : outcome.className ?: existing.className,
+            methodName     : outcome.methodName ?: existing.methodName,
+            displayName    : outcome.displayName ?: existing.displayName,
+            failureMessage : outcome.failureMessage ?: existing.failureMessage,
+            exceptionType  : outcome.exceptionType ?: existing.exceptionType,
+            failureType    : outcome.failureType ?: existing.failureType,
+        ]
+        appendEvent(failedTestEvent(collectedTestFailures[index]))
+    }
+
+    static Map failedTestEvent(Map outcome) {
+        [
+            ts             : java.time.Instant.now().toString(),
+            type           : "TEST_FAIL",
+            displayName    : outcome.displayName,
+            outcome        : outcome.failureMessage,
+            className      : outcome.className,
+            methodName     : outcome.methodName,
+            failureMessage : outcome.failureMessage,
+            exceptionType  : outcome.exceptionType,
+            failureType    : outcome.failureType,
+            taskPath       : outcome.taskPath,
+        ]
     }
 
     void writeFailuresSnapshot() {
@@ -1018,9 +1446,11 @@ abstract class McpConfigurationCacheRecorderService
             recordDirPath = launcherContext().recordDirPath
         } catch (Exception ignored) {
         }
-        if (heartbeatTimer != null) {
-            heartbeatTimer.cancel()
-            heartbeatTimer = null
+        synchronized (this) {
+            if (heartbeatTimer != null) {
+                heartbeatTimer.cancel()
+                heartbeatTimer = null
+            }
         }
         try {
             recordOutstandingTestFailures()
@@ -1105,16 +1535,50 @@ abstract class McpBuildFinalizeFlowAction implements FlowAction<McpBuildFinalize
     }
 }
 
-gradle.projectsLoaded {
-    def listenerProvider = gradle.sharedServices.registerIfAbsent(
-        "mcpConfigurationCacheRecorder",
-        McpConfigurationCacheRecorderService,
-    ) { spec ->
-        spec.parameters.launcherMetadataPath.set(gradle.ext.mcpLauncherMetadataPath)
-    }
-    gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
-    listenerProvider.get().startHeartbeatIfNeeded()
+def listenerProvider = gradle.sharedServices.registerIfAbsent(
+    "mcpConfigurationCacheRecorder",
+    McpConfigurationCacheRecorderService,
+) { spec ->
+    spec.parameters.launcherMetadataPath.set(gradle.ext.mcpLauncherMetadataPath)
+    // identityPath is available while the init script is evaluated; included
+    // builds are not. Resolve nested names lazily and store them as service
+    // parameters so configuration-cache reuse restores ownership.
+    spec.parameters.buildIdentityPath.set(McpBuildRecorderSupport.buildIdentityPath(gradle))
+    spec.parameters.includedBuildNames.set(
+        gradle.providers.provider {
+            McpBuildRecorderSupport.includedBuildNames(gradle)
+        },
+    )
+}
 
+// Configuration Cache delivers only TaskFinishEvent through
+// BuildEventsListenerRegistry. Record starts from cache-safe task actions so
+// disk progress can reconstruct tasks that have started and not finished.
+gradle.beforeProject { project ->
+    project.tasks.configureEach { task ->
+        task.usesService(listenerProvider)
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
+        task.doFirst { executed ->
+            try {
+                def recorder = listenerProvider.get()
+                recorder.recordTaskStart(recordedPath)
+                if (executed instanceof Test) {
+                    recorder.attachTestListener(executed, recordedPath)
+                }
+            } catch (Exception ignored) {
+            }
+        }
+    }
+}
+
+gradle.projectsLoaded {
+    def recorder = listenerProvider.get()
+    gradle.services.get(BuildEventsListenerRegistry).onTaskCompletion(listenerProvider)
+    recorder.startHeartbeatIfNeeded()
+
+    if (gradle.parent != null) {
+        return
+    }
     def flowScope = gradle.services.get(FlowScope)
     def flowProviders = gradle.services.get(FlowProviders)
     flowScope.always(McpBuildFinalizeFlowAction) { spec ->

@@ -1,4 +1,19 @@
-def launcherMetadataPath = gradle.startParameter.projectProperties["mcp.launcherMetadata"]
+def mcpProjectProperty = { String name ->
+    def current = gradle
+    while (current != null) {
+        def value = current.startParameter.projectProperties[name]
+        if (value) {
+            return value
+        }
+        try {
+            current = current.parent
+        } catch (Exception ignored) {
+            current = null
+        }
+    }
+    return null
+}
+def launcherMetadataPath = mcpProjectProperty("mcp.launcherMetadata")
 // Event types must stay aligned with com.example.gradle.mcp.build.ProgressEventTypes (Kotlin).
 if (!launcherMetadataPath) {
     return
@@ -249,6 +264,65 @@ class McpBuildRecorderSupport {
         def canonicalRecordDir = recordDir.canonicalFile
         return canonicalRecordDir == expected && canonicalRecordDir.toPath().startsWith(recordsRoot.toPath())
     }
+
+    static String buildIdentityPath(def gradle) {
+        try {
+            def identity = gradle?.identityPath?.toString()
+            if (identity) {
+                return identity
+            }
+        } catch (Exception ignored) {
+        }
+        return ':'
+    }
+
+    static List<String> includedBuildNames(def gradle) {
+        def names = []
+        try {
+            names.addAll((gradle?.includedBuilds ?: []).collect { it.name }.findAll { it })
+        } catch (Exception ignored) {
+        }
+        // gradle.includedBuilds omits the implicit buildSrc nested build.
+        if (buildIdentityPath(gradle) == ':' && !names.contains('buildSrc')) {
+            names.add('buildSrc')
+        }
+        return names
+    }
+
+    static String compositeTaskPath(def gradle, String taskPath) {
+        if (taskPath == null) {
+            return null
+        }
+        def identity = buildIdentityPath(gradle)
+        if (identity == ':' || identity.isEmpty()) {
+            return taskPath
+        }
+        if (taskPath == identity || taskPath.startsWith(identity + ':')) {
+            return taskPath
+        }
+        if (taskPath == ':') {
+            return identity
+        }
+        return taskPath.startsWith(':') ? identity + taskPath : "${identity}:${taskPath}"
+    }
+
+    static boolean ownsTaskPath(String identityPath, Collection includedBuildNames, String taskPath) {
+        if (taskPath == null) {
+            return true
+        }
+        def identity = identityPath ?: ':'
+        if (identity != ':') {
+            return taskPath == identity || taskPath.startsWith(identity + ':')
+        }
+        def nested = []
+        nested.addAll(includedBuildNames ?: [])
+        if (!nested.contains('buildSrc')) {
+            nested.add('buildSrc')
+        }
+        return !nested.any { name ->
+            name && (taskPath == ":${name}" || taskPath.startsWith(":${name}:"))
+        }
+    }
 }
 
 // Defer metadata content reads to execution phase so configuration cache can reuse entries.
@@ -328,7 +402,7 @@ try {
 }
 
 if (configurationCacheRequested && configurationCacheRecorderApisAvailable) {
-    def ccInitScript = gradle.startParameter.projectProperties["mcp.ccInitScript"]
+    def ccInitScript = mcpProjectProperty("mcp.ccInitScript")
     if (ccInitScript) {
         apply from: ccInitScript
     }
@@ -340,12 +414,14 @@ if (!configurationCacheRequested) {
         if (gradle.ext.mcpHeartbeatTimer == null) {
             gradle.ext.mcpStartHeartbeat()
         }
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
         gradle.ext.mcpAppendEvent([
             ts          : java.time.Instant.now().toString(),
             type        : "TASK_START",
-            displayName : task.path,
+            displayName : recordedPath,
         ])
         if (task instanceof Test) {
+            def recordedTestPath = recordedPath
             task.addTestListener(new TestListener() {
                 @Override
                 void beforeSuite(TestDescriptor descriptor) {}
@@ -361,6 +437,7 @@ if (!configurationCacheRequested) {
                         displayName : "${descriptor.className}.${descriptor.name}",
                         className   : descriptor.className,
                         methodName  : descriptor.name,
+                        taskPath    : recordedPath,
                     ])
                 }
 
@@ -379,6 +456,7 @@ if (!configurationCacheRequested) {
                         outcome     : result.exception?.message,
                         className   : descriptor.className,
                         methodName  : descriptor.name,
+                        taskPath    : recordedTestPath,
                     ]
                     if (type == "TEST_FAIL") {
                         event.failureMessage = result.exception?.message
@@ -395,6 +473,14 @@ if (!configurationCacheRequested) {
     }
 
     gradle.taskGraph.afterTask { task, state ->
+        def recordedPath = McpBuildRecorderSupport.compositeTaskPath(gradle, task.path)
+        if (!McpBuildRecorderSupport.ownsTaskPath(
+            McpBuildRecorderSupport.buildIdentityPath(gradle),
+            McpBuildRecorderSupport.includedBuildNames(gradle),
+            recordedPath,
+        )) {
+            return
+        }
         gradle.ext.mcpEnsureLauncherContext()
         def cancellationMessage = McpBuildRecorderSupport.cancellationMessage(state.failure)
         def type = state.failure != null ? (cancellationMessage != null ? "TASK_CANCEL" : "TASK_FAIL") :
@@ -402,12 +488,15 @@ if (!configurationCacheRequested) {
         gradle.ext.mcpAppendEvent([
             ts          : java.time.Instant.now().toString(),
             type        : type,
-            displayName : task.path,
+            displayName : recordedPath,
             outcome     : cancellationMessage ?: state.failure?.message,
         ])
     }
 
     gradle.buildFinished { result ->
+        if (gradle.parent != null) {
+            return
+        }
         gradle.ext.mcpEnsureLauncherContext()
         def failure = result.failure
         def cancellationMessage = McpBuildRecorderSupport.cancellationMessage(failure)

@@ -10,8 +10,9 @@ internal class ProgressEventAccumulator {
         eventType: String,
         displayName: String,
         recordTestFailure: Boolean = true,
+        taskPath: String? = null,
     ) {
-        val key = TaskProgressKey.fromDisplayName(displayName)
+        val key = TaskProgressKey.fromDisplayName(displayName, eventType, taskPath)
         when (eventType) {
             ProgressEventTypes.TASK_START, ProgressEventTypes.TEST_START -> {
                 runningTasks.add(key)
@@ -92,12 +93,24 @@ internal object TaskProgressKey {
     private val testDisplayPattern = Regex("^Test (.+)$")
     private val testOutcomeSuffix = Regex(""" (?:started|failed|succeeded)$""")
 
-    fun fromDisplayName(displayName: String): String {
+    fun fromDisplayName(
+        displayName: String,
+        eventType: String? = null,
+        taskPath: String? = null,
+    ): String {
         taskDisplayPattern.find(displayName)?.groupValues?.get(1)?.let { return it }
         val testBody = testDisplayPattern.find(displayName)?.groupValues?.get(1)
-        if (testBody != null) {
-            return testBody.replace(testOutcomeSuffix, "")
+        val key = if (testBody != null) {
+            testBody.replace(testOutcomeSuffix, "")
+        } else {
+            displayName
         }
-        return displayName
+        // Prefix TEST_* keys with the Gradle task path so the same method in
+        // two tasks stays distinct in live snapshots and disk reconstruction.
+        return if (eventType?.startsWith("TEST_") == true && !taskPath.isNullOrBlank()) {
+            "$taskPath > $key"
+        } else {
+            key
+        }
     }
 }

@@ -5,6 +5,7 @@ import com.example.gradle.mcp.support.failedTestSnapshot
 import com.example.gradle.mcp.support.testFailProgressEvent
 import io.kotest.matchers.collections.shouldBeEmpty
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Test
 
@@ -137,6 +138,109 @@ class FailedTestSnapshotsTest {
         outcomes.failedTests.shouldBeEmpty()
         outcomes.flakyTests.single().failureType shouldBe "assertion"
         outcomes.flakyTests.single().failureMessage shouldBe "first attempt"
+    }
+
+    @Test
+    fun `foldOutcomes keeps mixed outcomes for the same test in different Gradle tasks`() {
+        val appFailure = testFailProgressEvent(
+            "com.example.SharedTest",
+            "sameCase()",
+            "app-fail",
+            taskPath = ":app:test",
+        )
+        val libSuccess = appFailure.copy(
+            eventType = ProgressEventTypes.TEST_SUCCESS,
+            outcome = null,
+            testDetails = appFailure.testDetails?.copy(
+                failureMessage = null,
+                taskPath = ":lib:test",
+            ),
+        )
+        val libFailure = testFailProgressEvent(
+            "com.example.SharedTest",
+            "sameCase()",
+            "lib-fail",
+            taskPath = ":lib:test",
+        )
+
+        val mixed = FailedTestSnapshots.foldOutcomes(listOf(appFailure, libSuccess))
+        mixed.failedTests.map { it.taskPath to it.failureMessage } shouldContainExactly
+            listOf(":app:test" to "app-fail")
+        mixed.flakyTests.shouldBeEmpty()
+
+        val bothFailed = FailedTestSnapshots.foldOutcomes(listOf(appFailure, libFailure))
+        bothFailed.failedTests.map { it.taskPath to it.failureMessage } shouldContainExactly listOf(
+            ":app:test" to "app-fail",
+            ":lib:test" to "lib-fail",
+        )
+    }
+
+    @Test
+    fun `mergeOutcomes treats a missing task path as the same test when class and method match`() {
+        val diskFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "disk-fail",
+        ).copy(taskPath = ":app:test")
+        val liveFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "live-fail",
+        )
+
+        val merged = FailedTestSnapshots.mergeOutcomes(
+            failedLists = listOf(listOf(liveFailure), listOf(diskFailure)),
+            flakyLists = emptyList(),
+        )
+
+        merged.failedTests shouldHaveSize 1
+        merged.failedTests.single().taskPath shouldBe ":app:test"
+        merged.failedTests.single().failureMessage shouldBe "disk-fail"
+    }
+
+    @Test
+    fun `mergeOutcomes does not bind a pathless failure when two task paths match`() {
+        val appFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "app-fail",
+        ).copy(taskPath = ":app:test")
+        val libFailure = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "lib-fail",
+        ).copy(taskPath = ":lib:test")
+        val pathless = failedTestSnapshot(
+            className = "com.example.SharedTest",
+            methodName = "sameCase()",
+            failureMessage = "live-fail",
+        )
+
+        val merged = FailedTestSnapshots.mergeOutcomes(
+            failedLists = listOf(listOf(appFailure, libFailure), listOf(pathless)),
+            flakyLists = emptyList(),
+        )
+
+        merged.failedTests.map { it.taskPath to it.failureMessage } shouldContainExactly listOf(
+            ":app:test" to "app-fail",
+            ":lib:test" to "lib-fail",
+            null to "live-fail",
+        )
+    }
+
+    @Test
+    fun `foldOutcomes treats a trailing empty parentheses as the same method`() {
+        val failed = testFailProgressEvent("com.example.FooTest", "bar()", "boom")
+        val passed = failed.copy(
+            eventType = ProgressEventTypes.TEST_SUCCESS,
+            outcome = null,
+            testDetails = failed.testDetails?.copy(methodName = "bar", failureMessage = null),
+        )
+
+        val outcomes = FailedTestSnapshots.foldOutcomes(listOf(failed, passed))
+
+        outcomes.failedTests.shouldBeEmpty()
+        outcomes.flakyTests.map { it.methodName } shouldContainExactly listOf("bar()")
     }
 
     @Test

@@ -74,6 +74,7 @@ internal object FailedTestSnapshots {
                         event.testDetails?.className,
                         event.testDetails?.methodName,
                         event.displayName,
+                        event.testDetails?.taskPath,
                     )
                 }
             }
@@ -100,6 +101,7 @@ internal object FailedTestSnapshots {
             failureType = failureType ?: testDetails?.failureType,
             sourceFile = testDetails?.sourcePath?.substringAfterLast('/'),
             line = testDetails?.sourceLine,
+            taskPath = testDetails?.taskPath,
         )
 
     fun isReportableFailure(failedTest: FailedTestSnapshot?): Boolean {
@@ -122,7 +124,7 @@ internal object FailedTestSnapshots {
         if (!isReportableFailure(failedTest)) {
             return
         }
-        val previousFlaky = flaky.remove(failedTest.identityKey())
+        val previousFlaky = removeCompatible(flaky, failedTest)
         remember(failed, failedTest.fillingGapsFrom(previousFlaky))
     }
 
@@ -132,8 +134,17 @@ internal object FailedTestSnapshots {
         className: String?,
         methodName: String?,
         displayName: String,
+        taskPath: String? = null,
     ) {
-        val previous = failed.remove(identityKey(className, methodName, displayName)) ?: return
+        val previous = removeCompatible(
+            failed,
+            FailedTestSnapshot(
+                className = className,
+                methodName = methodName,
+                displayName = displayName,
+                taskPath = taskPath,
+            ),
+        ) ?: return
         remember(flaky, previous)
     }
 
@@ -142,7 +153,7 @@ internal object FailedTestSnapshots {
         flaky: LinkedHashMap<String, FailedTestSnapshot>,
         flakyTest: FailedTestSnapshot,
     ) {
-        val previousFailed = failed.remove(flakyTest.identityKey())
+        val previousFailed = removeCompatible(failed, flakyTest)
         remember(flaky, flakyTest.fillingGapsFrom(previousFailed))
     }
 
@@ -171,11 +182,37 @@ internal object FailedTestSnapshots {
         target: LinkedHashMap<String, FailedTestSnapshot>,
         failedTest: FailedTestSnapshot,
     ) {
-        val key = failedTest.identityKey()
-        val previous = target.remove(key)
-        target[key] = failedTest.fillingGapsFrom(previous)
+        val previous = removeCompatible(target, failedTest)
+        val merged = failedTest.fillingGapsFrom(previous)
+        target[merged.identityKey()] = merged
     }
 }
+
+internal fun removeCompatible(
+    target: LinkedHashMap<String, FailedTestSnapshot>,
+    candidate: FailedTestSnapshot,
+): FailedTestSnapshot? {
+    target.remove(candidate.identityKey())?.let { return it }
+    val matches = target.entries.filter { (_, existing) ->
+        compatibleIdentity(existing, candidate)
+    }
+    if (matches.size != 1) {
+        return null
+    }
+    return target.remove(matches.single().key)
+}
+
+internal fun compatibleIdentity(left: FailedTestSnapshot, right: FailedTestSnapshot): Boolean {
+    if (testIdentity(left) != testIdentity(right)) {
+        return false
+    }
+    val leftPath = left.taskPath?.takeIf { it.isNotBlank() }
+    val rightPath = right.taskPath?.takeIf { it.isNotBlank() }
+    return leftPath == null || rightPath == null || leftPath == rightPath
+}
+
+internal fun testIdentity(failedTest: FailedTestSnapshot): String =
+    identityKey(failedTest.className, failedTest.methodName, failedTest.displayName)
 
 /**
  * Later outcome wins where it has a value. Fields the later snapshot never recorded
@@ -191,6 +228,7 @@ internal fun FailedTestSnapshot.fillingGapsFrom(previous: FailedTestSnapshot?): 
         failureType = failureType ?: previous.failureType,
         sourceFile = sourceFile ?: previous.sourceFile,
         line = line ?: previous.line,
+        taskPath = taskPath ?: previous.taskPath,
     )
 }
 
@@ -200,12 +238,22 @@ internal data class FoldedTestOutcomes(
 )
 
 /** Method retries share class and method; Gradle's finish display name changes with the outcome. */
-internal fun identityKey(className: String?, methodName: String?, displayName: String): String =
-    if (!className.isNullOrBlank() && !methodName.isNullOrBlank()) {
-        "$className|$methodName"
+internal fun identityKey(
+    className: String?,
+    methodName: String?,
+    displayName: String,
+    taskPath: String? = null,
+): String {
+    val testKey = if (!className.isNullOrBlank() && !methodName.isNullOrBlank()) {
+        "$className|${normalizeTestIdentity(methodName)}"
     } else {
-        displayName
+        normalizeTestIdentity(displayName)
     }
+    return if (taskPath.isNullOrBlank()) testKey else "$taskPath|$testKey"
+}
+
+internal fun normalizeTestIdentity(value: String): String =
+    if (value.endsWith("()")) value.dropLast(2) else value
 
 internal fun FailedTestSnapshot.identityKey(): String =
-    identityKey(className, methodName, displayName)
+    identityKey(className, methodName, displayName, taskPath)
