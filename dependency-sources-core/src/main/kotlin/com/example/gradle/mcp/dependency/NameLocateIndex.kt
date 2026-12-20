@@ -518,7 +518,13 @@ class NameLocateIndex private constructor(
             if (expectedFingerprint != null && manifest.fingerprint != expectedFingerprint) return null
             val tokenMode = runCatching { TokenMode.parse(manifest.tokenMode) }.getOrNull() ?: return null
             if (expectedTokenMode != null && tokenMode != expectedTokenMode) return null
-            return runCatching { readBins(directory, manifest, tokenMode) }.getOrNull()
+            return try {
+                readBins(directory, manifest, tokenMode)
+            } catch (error: IOException) {
+                null
+            } catch (error: IllegalArgumentException) {
+                null
+            }
         }
 
         private fun readBins(
