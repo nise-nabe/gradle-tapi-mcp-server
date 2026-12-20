@@ -10,11 +10,11 @@ dependencies:
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:97d6a5cdae30cd53814ed7c2927b3097bf3a16e2c60fb36f4fe71bf121585481
+  content_hash: sha256:c8a82764dba194dfeb1c0c3fcff7786e164613de649641b342aa5042439283db
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
-    fingerprint: sha256:2d7988a965c8342380341d30b2579b126de5afcee73a36234b7138de5570a5ed
+    fingerprint: sha256:a3d424fdc70ea9fb0c43e66c4394ecbfb94adb7f2a61c5bce3fa375238116dec
     marketplace:
       name: apm-p-8ed7f935
       path: ./.agents/plugins

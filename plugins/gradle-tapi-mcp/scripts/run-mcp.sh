@@ -32,9 +32,11 @@ fi
 readonly VERSIONED_JAR_NAME="gradle-tapi-mcp-server-${GRADLE_TAPI_MCP_VERSION}.jar"
 readonly VERSIONED_JAR_PATH="${INSTALL_DIR}/${VERSIONED_JAR_NAME}"
 readonly STABLE_JAR_PATH="${INSTALL_DIR}/gradle-tapi-mcp-server.jar"
-readonly JAR_LOCK_FILE="${INSTALL_DIR}/.${VERSIONED_JAR_NAME}.flock"
 readonly JAR_LOCK_DIR="${INSTALL_DIR}/.${VERSIONED_JAR_NAME}.lock"
-JAR_LOCK_METHOD=""
+# Two download attempts may each use the full curl transfer deadline. The
+# timeout is deliberately slightly longer so legitimate installers finish first.
+readonly JAR_LOCK_WAIT_TICKS=1500
+JAR_LOCK_HELD=false
 
 file_sha256() {
   local jar_path="$1"
@@ -63,63 +65,35 @@ verify_jar_sha256() {
 acquire_jar_lock() {
   mkdir -p "${INSTALL_DIR}"
 
-  if command -v flock >/dev/null 2>&1; then
-    exec 9>"${JAR_LOCK_FILE}"
-    flock 9
-    JAR_LOCK_METHOD="flock"
-    return 0
-  fi
-
-  # mkdir is atomic on POSIX filesystems and is the portable fallback for
-  # systems without flock (notably macOS). The pid file lets later launchers
-  # recover a lock abandoned by a killed process.
-  local pid_file="${JAR_LOCK_DIR}/pid"
-  local missing_pid_ticks=0
+  # mkdir is atomic on POSIX filesystems and is identical for every client.
+  # Do not automatically remove a stale lock: lock ownership cannot be checked
+  # and removed atomically in shell, so recovery can otherwise delete a live
+  # replacement lock. A timed-out launcher exits with manual recovery guidance.
+  local ticks=0
   while ! mkdir "${JAR_LOCK_DIR}" 2>/dev/null; do
     if [[ -e "${JAR_LOCK_DIR}" && ! -d "${JAR_LOCK_DIR}" ]]; then
-      rm -f "${JAR_LOCK_DIR}"
-      continue
+      echo "Jar installation lock path is not a directory: ${JAR_LOCK_DIR}" >&2
+      return 1
     fi
-
-    local owner=""
-    if [[ -f "${pid_file}" ]]; then
-      owner="$(cat "${pid_file}" 2>/dev/null || true)"
-    fi
-    if [[ -n "${owner}" ]]; then
-      if [[ "${owner}" =~ ^[0-9]+$ ]] && kill -0 "${owner}" 2>/dev/null; then
-        missing_pid_ticks=0
-      else
-        rm -f "${pid_file}"
-        rmdir "${JAR_LOCK_DIR}" 2>/dev/null || true
-        missing_pid_ticks=0
-      fi
-    else
-      missing_pid_ticks=$((missing_pid_ticks + 1))
-      # Creation of pid immediately follows mkdir. Treat a still-empty lock
-      # after about five seconds as abandoned initialization.
-      if (( missing_pid_ticks >= 50 )); then
-        rmdir "${JAR_LOCK_DIR}" 2>/dev/null || true
-        missing_pid_ticks=0
-      fi
+    ticks=$((ticks + 1))
+    if (( ticks >= JAR_LOCK_WAIT_TICKS )); then
+      echo "Timed out waiting for MCP server jar installation lock: ${JAR_LOCK_DIR}" >&2
+      echo "If no other launcher is running, remove that stale lock directory and retry." >&2
+      return 1
     fi
     sleep 0.1
   done
-  printf '%s\n' "$$" >"${pid_file}"
-  JAR_LOCK_METHOD="lockdir"
+  printf '%s
+' "$$" >"${JAR_LOCK_DIR}/pid"
+  JAR_LOCK_HELD=true
 }
 
 release_jar_lock() {
-  case "${JAR_LOCK_METHOD}" in
-    flock)
-      flock -u 9 2>/dev/null || true
-      exec 9>&-
-      ;;
-    lockdir)
-      rm -f "${JAR_LOCK_DIR}/pid"
-      rmdir "${JAR_LOCK_DIR}" 2>/dev/null || true
-      ;;
-  esac
-  JAR_LOCK_METHOD=""
+  if [[ "${JAR_LOCK_HELD}" == true ]]; then
+    rm -f "${JAR_LOCK_DIR}/pid"
+    rmdir "${JAR_LOCK_DIR}" 2>/dev/null || true
+    JAR_LOCK_HELD=false
+  fi
 }
 
 download_jar() {
@@ -127,7 +101,7 @@ download_jar() {
   local tmp
   tmp="$(mktemp "${INSTALL_DIR}/.${VERSIONED_JAR_NAME}.XXXXXX")"
 
-  if ! curl -fsSL -o "${tmp}" \
+  if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "${tmp}" \
     "https://github.com/nise-nabe/gradle-tapi-mcp-server/releases/download/v${GRADLE_TAPI_MCP_VERSION}/${VERSIONED_JAR_NAME}"; then
     rm -f "${tmp}"
     echo "curl failed to download ${VERSIONED_JAR_NAME}" >&2
