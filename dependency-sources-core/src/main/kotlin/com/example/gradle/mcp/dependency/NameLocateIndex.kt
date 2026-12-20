@@ -141,9 +141,9 @@ class NameLocateIndex private constructor(
         val posting = postings.postingAt(nameId) ?: return emptyList()
         val expectedHits =
             when (limit) {
-                null -> posting.count
+                null -> minOf(posting.count, MAX_PREALLOCATED_HITS)
                 0 -> 0
-                else -> minOf(limit, posting.count)
+                else -> minOf(limit, posting.count, MAX_PREALLOCATED_HITS)
             }
         val hits = ArrayList<LocatedOccurrence>(expectedHits)
         posting.forEachOccurrence(documents.size, limit) { docId, line, column ->
@@ -212,8 +212,22 @@ class NameLocateIndex private constructor(
             return emptyList()
         }
         val merged = LinkedHashMap<Pair<Int, LocateKey>, LocateHit>()
+        var decodeBudget = MAX_MERGED_HITS_PER_SEARCH
         for (query in uniqueQueries) {
-            for (occurrence in locateOccurrences(query, perQueryLimit)) {
+            if (decodeBudget <= 0) {
+                System.err.println(
+                    "searchMulti hit decode budget ($MAX_MERGED_HITS_PER_SEARCH hits); " +
+                        "remaining queries were not decoded. Narrow the queries or set explicit limits.",
+                )
+                break
+            }
+            val effectivePerQuery = when {
+                perQueryLimit != null -> minOf(perQueryLimit, decodeBudget)
+                else -> decodeBudget
+            }
+            var decoded = 0
+            for (occurrence in locateOccurrences(query, effectivePerQuery)) {
+                decoded++
                 val hit = occurrence.hit
                 val key = occurrence.documentId to hit.locateKey()
                 val existing = merged[key]
@@ -223,6 +237,7 @@ class NameLocateIndex private constructor(
                     merged[key] = existing.copy(matchedQueries = existing.matchedQueries + query)
                 }
             }
+            decodeBudget -= decoded
         }
         val sorted = merged.values.sortedWith(compareBy({ it.gav }, { it.path }, { it.line }, { it.column }))
         return if (limit == null) sorted else sorted.take(limit)
@@ -337,6 +352,16 @@ class NameLocateIndex private constructor(
     }
 
     companion object {
+        /**
+         * Resource guards for broad prefix/contains multi-searches: postings
+         * decode is proportional to matches, not to the response limit, so an
+         * unbounded broad query can exhaust memory while producing a tiny
+         * response. Array preallocation is capped independently of posting
+         * sizes, and a single multi-search never decodes more than
+         * [MAX_MERGED_HITS_PER_SEARCH] occurrences in total.
+         */
+        private const val MAX_PREALLOCATED_HITS = 4096
+        internal const val MAX_MERGED_HITS_PER_SEARCH = 250_000
         const val MANIFEST_NAME: String = "manifest.json"
         const val DICTIONARY_NAME: String = "dictionary.bin"
         const val DOCUMENTS_NAME: String = "documents.bin"

@@ -18,6 +18,16 @@ data class SourceDocument(
 object SourcesJarCorpus {
     private val sourceExtensions = setOf("java", "kt", "kts")
 
+    /**
+     * A downloaded sources jar is compressed, so its entries expand well past
+     * the download cap; pathological archives (or generated mega-files) must
+     * not exhaust server memory during indexing. Oversized entries are
+     * skipped and indexing stops once a member's uncompressed total exceeds
+     * [MAX_MEMBER_UNCOMPRESSED_BYTES].
+     */
+    internal const val MAX_SOURCE_FILE_BYTES = 2L * 1024 * 1024
+    private const val MAX_MEMBER_UNCOMPRESSED_BYTES = 256L * 1024 * 1024
+
     fun isSourceFile(name: String): Boolean {
         val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
         return ext in sourceExtensions
@@ -45,13 +55,37 @@ object SourcesJarCorpus {
 
     private fun forEachZipEntry(member: KeepSetMember, consume: (SourceDocument) -> Unit) {
         ZipFile(member.sourceRoot).use { zip ->
+            var totalBytes = 0L
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 val entry = entries.nextElement()
                 if (entry.isDirectory || !isSourceFile(entry.name)) {
                     continue
                 }
+                // entry.size is -1 when the central directory does not know
+                // it; the post-read length check below is the backstop.
+                if (entry.size > MAX_SOURCE_FILE_BYTES) {
+                    System.err.println(
+                        "Skipping ${entry.name} in ${member.sourceRoot.name}: exceeds the per-file corpus limit",
+                    )
+                    continue
+                }
                 val text = zip.getInputStream(entry).bufferedReader(Charsets.UTF_8).use { it.readText() }
+                val bytes = text.length.toLong()
+                if (bytes > MAX_SOURCE_FILE_BYTES) {
+                    System.err.println(
+                        "Skipping ${entry.name} in ${member.sourceRoot.name}: exceeds the per-file corpus limit",
+                    )
+                    continue
+                }
+                if (totalBytes + bytes > MAX_MEMBER_UNCOMPRESSED_BYTES) {
+                    System.err.println(
+                        "Stopping corpus extraction for ${member.sourceRoot.name}: " +
+                            "uncompressed sources exceed the member corpus limit",
+                    )
+                    break
+                }
+                totalBytes += bytes
                 consume(
                     SourceDocument(
                         gav = member.gav,
@@ -80,6 +114,12 @@ object SourceTreeCorpus {
         root.walkTopDown()
             .filter { it.isFile && SourcesJarCorpus.isSourceFile(it.name) }
             .forEach { file ->
+                if (file.length() > SourcesJarCorpus.MAX_SOURCE_FILE_BYTES) {
+                    System.err.println(
+                        "Skipping ${file.name}: exceeds the per-file corpus limit",
+                    )
+                    return@forEach
+                }
                 val relative = rootPath.relativize(file.toPath()).toString().replace('\\', '/')
                 consume(
                     SourceDocument(
