@@ -6,6 +6,13 @@ The server speaks **stdio** by default (subprocess per MCP client). To serve MCP
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
 instead:
 
+> **Warning:** Streamable HTTP does not authenticate or authorize clients. Anyone who can
+> reach the endpoint can call every registered tool, including running arbitrary Gradle
+> tasks (and therefore project code), cancelling builds, and reading project information.
+> Keep the server on loopback, or expose it only behind a trusted network boundary or an
+> authenticating reverse proxy. `--allowed-hosts` and `--allowed-origins` are DNS-rebinding
+> protections, not authentication.
+
 ```bash
 java -jar gradle-tapi-mcp-server-0.18.1.jar \
   --transport=streamable-http --host=127.0.0.1 --port=8080 --path=/mcp
