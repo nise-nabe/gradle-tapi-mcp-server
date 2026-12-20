@@ -17,9 +17,17 @@ fun Map<String, Any>.requiredString(key: String): String {
     )
 }
 
-fun Map<String, Any>.optionalString(key: String): String? =
-    when (val value = this[key]) {
-        null -> null
+fun Map<String, Any>.optionalString(key: String): String? {
+    if (key !in this) {
+        return null
+    }
+    return when (val value = this[key]) {
+        // An explicit JSON null is not the same as omitting the argument:
+        // treating it as absent would silently fall back to a default.
+        null -> throw McpException(
+            McpErrorCode.INVALID_ARGUMENT,
+            "Optional argument must be a string when present: $key",
+        )
         is String -> value.takeIf { it.isNotBlank() }
         // A wrong-typed value must not degrade to "absent": callers would
         // silently fall back to a default project or argument.
@@ -28,6 +36,7 @@ fun Map<String, Any>.optionalString(key: String): String? =
             "Optional argument must be a string: $key",
         )
     }
+}
 
 fun Map<String, Any>.requiredStringList(key: String): List<String> {
     when (val value = this[key]) {

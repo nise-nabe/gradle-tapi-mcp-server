@@ -32,6 +32,20 @@ class McpToolArgumentsTest {
         }
     }
 
+    @Test
+    fun `optionalString rejects an explicit null value`() {
+        val error = shouldThrow<McpException> {
+            mapOf<String, Any?>("projectDirectory" to null)
+                .let { args ->
+                    @Suppress("UNCHECKED_CAST")
+                    (args as Map<String, Any>).optionalString("projectDirectory")
+                }
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "projectDirectory"
+    }
+
 
     @ParameterizedTest
     @ValueSource(
