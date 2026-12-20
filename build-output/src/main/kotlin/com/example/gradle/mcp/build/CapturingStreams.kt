@@ -253,12 +253,12 @@ class CapturingStreams(
         stderrCapture.finish()
     }
 
-    internal fun appendStdoutForTests(text: String) {
+    fun appendStdoutForTests(text: String) {
         val bytes = text.toByteArray(Charset.defaultCharset())
         stdoutCapture.append(bytes, 0, bytes.size)
     }
 
-    internal fun appendStderrForTests(text: String) {
+    fun appendStderrForTests(text: String) {
         val bytes = text.toByteArray(Charset.defaultCharset())
         stderrCapture.append(bytes, 0, bytes.size)
     }

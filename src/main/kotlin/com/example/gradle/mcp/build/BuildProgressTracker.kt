@@ -476,19 +476,18 @@ class BuildProgressTracker(
     }
 
     companion object {
-        const val STATUS_QUEUED = "queued"
-        const val STATUS_RUNNING = "running"
-        const val STATUS_SUCCEEDED = "succeeded"
-        const val STATUS_FAILED = "failed"
-        const val STATUS_CANCELLED = "cancelled"
-        const val STATUS_NOT_RUNNING = "not_running"
+        const val STATUS_QUEUED = BuildStatuses.QUEUED
+        const val STATUS_RUNNING = BuildStatuses.RUNNING
+        const val STATUS_SUCCEEDED = BuildStatuses.SUCCEEDED
+        const val STATUS_FAILED = BuildStatuses.FAILED
+        const val STATUS_CANCELLED = BuildStatuses.CANCELLED
+        const val STATUS_NOT_RUNNING = BuildStatuses.NOT_RUNNING
 
         /**
          * Terminal build statuses shared by disk progress reconstruction and
          * persistence resolution so the two never drift apart.
          */
-        fun isTerminalStatus(status: String?): Boolean =
-            status == STATUS_SUCCEEDED || status == STATUS_FAILED || status == STATUS_CANCELLED
+        fun isTerminalStatus(status: String?): Boolean = BuildStatuses.isTerminal(status)
 
         const val DOWNLOAD_STATUS_DOWNLOADING = "downloading"
         const val DOWNLOAD_STATUS_SUCCEEDED = "succeeded"
