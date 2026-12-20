@@ -1,5 +1,6 @@
 package com.example.gradle.mcp.cache
 
+import com.example.gradle.mcp.properties.GradlePropertiesParser
 import com.example.gradle.mcp.build.CapturingStreams
 import com.example.gradle.mcp.build.GradlePropertiesStreamCapture
 import org.gradle.tooling.ProjectConnection
@@ -30,7 +31,7 @@ object BuildCacheStatusCollector {
 
         val resolvedProperties = fetchResolvedProperties(connection)
         val cacheProperties = BuildCacheUrlRedactor.sanitizeCacheProperties(
-            GradlePropertiesParser.filterCacheRelated(resolvedProperties),
+            BuildCachePropertyKeys.filterCacheRelated(resolvedProperties),
         )
 
         val declaredProperties = readDeclaredProperties(
@@ -139,7 +140,7 @@ object BuildCacheStatusCollector {
             return emptyMap()
         }
         return BuildCacheUrlRedactor.sanitizeCacheProperties(
-            GradlePropertiesParser.filterCacheRelated(
+            BuildCachePropertyKeys.filterCacheRelated(
                 GradlePropertiesParser.parse(file.readText()),
             ),
         )

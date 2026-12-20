@@ -1,6 +1,6 @@
 package com.example.gradle.mcp.build
 
-import com.example.gradle.mcp.cache.GradlePropertiesParser
+import com.example.gradle.mcp.properties.GradlePropertiesParser
 import com.example.gradle.mcp.protocol.OutputNormalizer
 import java.io.OutputStream
 import java.io.PrintStream

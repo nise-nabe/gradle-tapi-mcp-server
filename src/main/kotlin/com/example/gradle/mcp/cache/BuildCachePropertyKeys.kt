@@ -19,4 +19,7 @@ object BuildCachePropertyKeys {
         key in CACHE_KEYS ||
             key.startsWith("org.gradle.caching.") ||
             key.startsWith("org.gradle.configuration-cache.")
+
+    fun filterCacheRelated(properties: Map<String, String>): Map<String, String> =
+        properties.filterKeys(::isCacheRelated)
 }

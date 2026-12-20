@@ -1,4 +1,4 @@
-package com.example.gradle.mcp.cache
+package com.example.gradle.mcp.properties
 
 import com.example.gradle.mcp.protocol.OutputNormalizer
 
@@ -33,6 +33,4 @@ object GradlePropertiesParser {
         return key to value
     }
 
-    fun filterCacheRelated(properties: Map<String, String>): Map<String, String> =
-        properties.filterKeys(BuildCachePropertyKeys::isCacheRelated)
 }
