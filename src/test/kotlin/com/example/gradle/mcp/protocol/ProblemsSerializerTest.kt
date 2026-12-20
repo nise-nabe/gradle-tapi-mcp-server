@@ -24,6 +24,59 @@ import java.lang.reflect.Proxy
 
 class ProblemsSerializerTest {
     @Test
+    fun `dropCompilerMessagesCoveredByReport removes a compiler line the report diagnostic covers`() {
+        val compilerMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: missingName",
+            contextualLabel = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val reportDiagnostic = BuildProblemSnapshot(
+            label = "Kotlin compiler: UNRESOLVED_REFERENCE",
+            details = "Unresolved reference: missingName",
+            severity = "error",
+        )
+
+        val result = ProblemsSerializer.dropCompilerMessagesCoveredByReport(
+            listOf(compilerMessage, reportDiagnostic),
+        )
+
+        result shouldBe listOf(reportDiagnostic)
+    }
+
+    @Test
+    fun `dropCompilerMessagesCoveredByReport keeps compiler messages no report diagnostic covers`() {
+        val compilerMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: other",
+            severity = "error",
+        )
+        val reportDiagnostic = BuildProblemSnapshot(
+            label = "Kotlin compiler: UNRESOLVED_REFERENCE",
+            details = "Unresolved reference: missingName",
+            severity = "error",
+        )
+
+        val result = ProblemsSerializer.dropCompilerMessagesCoveredByReport(
+            listOf(reportDiagnostic, compilerMessage),
+        )
+
+        result shouldBe listOf(reportDiagnostic, compilerMessage)
+    }
+
+    @Test
+    fun `dropCompilerMessagesCoveredByReport is a no-op without report diagnostics`() {
+        val compilerMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+
+        ProblemsSerializer.dropCompilerMessagesCoveredByReport(listOf(compilerMessage)) shouldBe
+            listOf(compilerMessage)
+    }
+
+    @Test
     fun `toResponseMaps serializes problem fields`() {
         val problems = listOf(
             BuildProblemSnapshot(

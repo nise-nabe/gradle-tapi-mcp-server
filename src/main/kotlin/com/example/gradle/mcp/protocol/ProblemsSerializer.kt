@@ -80,6 +80,46 @@ internal object ProblemsSerializer {
             mergeDistinct(merged, additions)
         }
 
+    /**
+     * The init-script recorder snapshots raw compiler output lines as
+     * `Compilation error` problems, and the HTML problems report can carry the
+     * same compiler error as a richer diagnostic (label, file and line). When
+     * a report diagnostic already contains the compiler line's message text,
+     * drop the bare compiler-message snapshot so agents see one problem per
+     * compiler error.
+     */
+    fun dropCompilerMessagesCoveredByReport(
+        problems: List<BuildProblemSnapshot>,
+    ): List<BuildProblemSnapshot> {
+        val reportProblems = problems.filter { it.label != COMPILER_MESSAGE_LABEL }
+        if (reportProblems.isEmpty()) {
+            return problems
+        }
+        return problems.filterNot { problem ->
+            problem.label == COMPILER_MESSAGE_LABEL &&
+                reportProblems.any { report -> reportCoversCompilerMessage(report, problem) }
+        }
+    }
+
+    const val COMPILER_MESSAGE_LABEL = "Compilation error"
+    private const val MIN_COMPILER_MESSAGE_CORE_CHARS = 8
+
+    private val kotlinCompilerLinePrefix = Regex("""^e:\s+\S+?:\d+:\d+\s+(.+)$""")
+
+    internal fun reportCoversCompilerMessage(
+        report: BuildProblemSnapshot,
+        compilerMessage: BuildProblemSnapshot,
+    ): Boolean {
+        val text = compilerMessage.details ?: compilerMessage.contextualLabel ?: return false
+        val core = kotlinCompilerLinePrefix.find(text.trim())?.groupValues?.get(1) ?: text.trim()
+        if (core.length < MIN_COMPILER_MESSAGE_CORE_CHARS) {
+            return false
+        }
+        return report.details?.contains(core) == true ||
+            report.contextualLabel?.contains(core) == true ||
+            report.label.contains(core)
+    }
+
     fun toResponseMaps(problems: List<BuildProblemSnapshot>): List<Map<String, Any?>> =
         problems.map { problem ->
             buildMap {
