@@ -134,6 +134,7 @@ internal fun fetchDependencyResolution(
     )
     val executer = connection.action(action)
         .withArguments("--init-script", initScript)
+    com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(executer)
     if (query.prepareTasks.isNotEmpty()) {
         try {
             executer.forTasks(*query.prepareTasks.toTypedArray())

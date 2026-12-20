@@ -6,6 +6,9 @@ import io.modelcontextprotocol.kotlin.sdk.types.CallToolResult
 import io.modelcontextprotocol.kotlin.sdk.types.TextContent
 import io.modelcontextprotocol.kotlin.sdk.types.ToolAnnotations
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.job
+import org.gradle.tooling.GradleConnector
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -51,7 +54,17 @@ fun Server.registerTool(
                 progressToken = resolveProgressToken(request.meta?.progressToken, args),
                 logLevelAccepted = { level -> SessionLogLevelStore.accepts(server, level) },
             )
-            withContext(Dispatchers.IO) {
+            // Carry a cancellation token source through the coroutine context
+            // so blocking Tooling API operations (model fetches, properties
+            // and javaToolchains launches) observe MCP request cancellation;
+            // coroutine cancellation alone cannot interrupt them.
+            val toolingCancellation = GradleConnector.newCancellationTokenSource()
+            coroutineContext.job.invokeOnCompletion { cause ->
+                if (cause is CancellationException) {
+                    toolingCancellation.cancel()
+                }
+            }
+            withContext(Dispatchers.IO + ToolingCancellation.Scope(toolingCancellation)) {
                 handler(args, notifier)
             }
         } catch (exception: CancellationException) {
