@@ -962,7 +962,7 @@ class DependencySourcesFacadeTest {
         var status: Map<String, Any?> = emptyMap()
         val deadline = System.currentTimeMillis() + 10_000
         while (System.currentTimeMillis() < deadline) {
-            status = facade.indexStatus(mapOf("indexId" to indexId))
+            status = facade.indexStatus(mapOf("indexId" to indexId), access)
             if (status["status"] == "succeeded" || status["status"] == "failed") {
                 break
             }
@@ -1276,6 +1276,34 @@ class DependencySourcesFacadeTest {
                 )
             }
         error.message shouldContain "Unable to schedule dependency-sources indexing"
+    }
+
+    @Test
+    fun `indexStatus hides jobs whose project is not visible to the caller`() {
+        val project = File(tempDir, "proj-scoped").apply { mkdirs() }
+        val jobs = DependencySourcesIndexJobs()
+        val job = jobs.start(
+            projectDirectory = project,
+            tokenMode = "idents",
+            projectPath = null,
+        ) {
+            mapOf("docCount" to 1, "memberCount" to 1)
+        }
+        val facade = DependencySourcesFacade(indexJobs = jobs)
+        val denyingAccess = object : DependencySourcesGradleAccess {
+            override fun resolveProjectDirectory(args: Map<String, Any>): File = project
+            override fun <T> withConnection(projectDirectory: File, block: (ProjectConnection) -> T): T =
+                error("unused")
+            override fun <T> withNoActiveBuild(projectDirectory: File, block: () -> T): T = block()
+            override fun requireIndexVisible(projectDirectory: File) {
+                throw IllegalStateException("not visible")
+            }
+        }
+
+        val error = shouldThrow<IllegalArgumentException> {
+            facade.indexStatus(mapOf("indexId" to job.indexId), denyingAccess)
+        }
+        error.message shouldBe "Index job not found: ${job.indexId}"
     }
 
     private fun placeSourcesJar(

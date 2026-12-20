@@ -20,4 +20,12 @@ interface DependencySourcesGradleAccess {
     fun <T> withConnection(projectDirectory: File, block: (ProjectConnection) -> T): T
 
     fun <T> withNoActiveBuild(projectDirectory: File, block: () -> T): T
+
+    /**
+     * Throws when the caller may not see index jobs for [projectDirectory].
+     * Default allows everything (stdio single-session servers); shared HTTP
+     * servers scope visibility to session-known projects.
+     */
+    fun requireIndexVisible(projectDirectory: File) {
+    }
 }
