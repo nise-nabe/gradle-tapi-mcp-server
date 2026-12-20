@@ -40,11 +40,16 @@ internal object GradleProblemsReportReader {
         }
         val projectDirectory = projectDirectory(artifacts.recordDir) ?: return emptyList()
         val startedAtMillis = parseStartedAtMillis(artifacts.gradleResult?.startedAt) ?: return emptyList()
-        val finishedAtMillis = parseStartedAtMillis(
+        val recordedFinish = parseStartedAtMillis(
             artifacts.gradleResult?.finishedAt
                 ?: artifacts.mcpResult?.finishedAt
                 ?: artifacts.events.lastOrNull { it.eventType == "BUILD_FINISHED" }?.timestamp,
         )
+        // A stale running record has no finish time, so without a fallback any
+        // later rewrite of the shared report would pass the freshness check
+        // forever. The record's last sign of life (final event or heartbeat)
+        // bounds when this build could still have written the report.
+        val finishedAtMillis = recordedFinish ?: lastSignOfLifeMillis(artifacts)
         val baseline = readBaseline(artifacts.recordDir)
         val expectedTasks = artifacts.gradleResult?.taskNames.orEmpty()
         return reportFiles(
@@ -276,6 +281,12 @@ internal object GradleProblemsReportReader {
             val siblingStarted = parseStartedAtMillis(readSiblingStartedAt(sibling)) ?: return@any false
             siblingStarted > startedAtMillis && siblingStarted <= reportModifiedMillis
         }
+    }
+
+    internal fun lastSignOfLifeMillis(artifacts: PersistedBuildArtifacts): Long? {
+        val lastEvent = parseStartedAtMillis(artifacts.events.lastOrNull()?.timestamp)
+        val fileModified = artifacts.eventsLastModified?.toEpochMilli()
+        return listOfNotNull(lastEvent, fileModified).maxOrNull()
     }
 
     private fun readSiblingStartedAt(recordDir: File): String? {
