@@ -2,6 +2,7 @@ package com.example.gradle.mcp.server
 
 import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -77,6 +78,49 @@ class RunMcpScriptConcurrencyTest {
         val versionedJar = File(installDir, "gradle-tapi-mcp-server-0.0.0-test.jar")
         versionedJar.readText() shouldBe payload
         File(installDir, "gradle-tapi-mcp-server.jar").exists() shouldBe true
+    }
+
+
+    @Test
+    fun `stale jar lock fails with recovery guidance instead of being deleted`() {
+        assumeFalse(System.getProperty("os.name").lowercase().contains("win"))
+
+        val pluginRoot = File(tempDir, "plugin").apply { mkdirs() }
+        val scriptsDir = File(pluginRoot, "scripts").apply { mkdirs() }
+        val script = File(scriptsDir, "run-mcp.sh")
+        script.writeText(
+            locateRunMcpScript().readText().replace(
+                "readonly JAR_LOCK_WAIT_TICKS=1500",
+                "readonly JAR_LOCK_WAIT_TICKS=20",
+            ),
+        )
+        script.setExecutable(true) shouldBe true
+        File(pluginRoot, "server-release.json").writeText(
+            """{"version":"0.0.0-test","sha256":"00"}""" + "\n",
+        )
+
+        val binDir = File(tempDir, "bin").apply { mkdirs() }
+        writeExecutable(File(binDir, "java"), "#!/usr/bin/env bash\nexit 0\n")
+        val home = File(tempDir, "home").apply { mkdirs() }
+        val lockDir = File(home, ".local/share/gradle-tapi-mcp-server/.gradle-tapi-mcp-server-0.0.0-test.jar.lock")
+        lockDir.mkdirs() shouldBe true
+
+        val process = ProcessBuilder("bash", script.absolutePath)
+            .directory(tempDir)
+            .redirectErrorStream(true)
+            .apply {
+                environment()["HOME"] = home.absolutePath
+                environment()["PATH"] = binDir.absolutePath + File.pathSeparator + (environment()["PATH"] ?: "")
+            }
+            .start()
+        if (!process.waitFor(10, TimeUnit.SECONDS)) {
+            process.destroyForcibly()
+        }
+        val output = process.inputStream.readBytes().toString(Charsets.UTF_8)
+
+        process.exitValue() shouldBe 1
+        output shouldContain "stale lock directory"
+        lockDir.isDirectory shouldBe true
     }
 
     private fun locateRunMcpScript(): File {
