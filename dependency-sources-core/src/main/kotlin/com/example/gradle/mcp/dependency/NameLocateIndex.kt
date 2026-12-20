@@ -16,8 +16,10 @@ object IndexFormat {
      * v4: IdentifierLexer precision fixes (nested comments, backtick names, shebang, CR endings)
      *     change emitted tokens/positions; binary layout unchanged but indexes must rebuild.
      * v5: occurrence postings gap-encode lines and same-line columns within each document.
+     * v6: corpus extraction size limits exclude oversized files; indexes built without
+     *     them must rebuild so capped content is consistent.
      */
-    const val VERSION: Int = 5
+    const val VERSION: Int = 6
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 
@@ -215,11 +217,13 @@ class NameLocateIndex private constructor(
         var decodeBudget = MAX_MERGED_HITS_PER_SEARCH
         for (query in uniqueQueries) {
             if (decodeBudget <= 0) {
-                System.err.println(
-                    "searchMulti hit decode budget ($MAX_MERGED_HITS_PER_SEARCH hits); " +
-                        "remaining queries were not decoded. Narrow the queries or set explicit limits.",
+                // Silently skipping hits would corrupt even a one-hit
+                // response because ranking happens after the merge; fail
+                // loudly instead of returning wrong results.
+                throw IllegalStateException(
+                    "searchMulti decode budget exhausted ($MAX_MERGED_HITS_PER_SEARCH hits); " +
+                        "narrow the queries or set explicit perQueryLimit/limit values.",
                 )
-                break
             }
             val effectivePerQuery = when {
                 perQueryLimit != null -> minOf(perQueryLimit, decodeBudget)
