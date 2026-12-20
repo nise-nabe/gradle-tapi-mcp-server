@@ -76,6 +76,25 @@ class SourceCorpusTest {
         documents.single().text.length shouldBe 10
     }
 
+
+    @Test
+    fun `fingerprint changes when a source file symlink is renamed`() {
+        val target = File(tempDir, "Target.kt").apply { writeText("class Target\n") }
+        val firstLink = File(tempDir, "First.kt").toPath()
+        Files.createSymbolicLink(firstLink, target.toPath())
+        val member = KeepSetMember(gav = "local:root:0", sourceRoot = firstLink.toFile())
+
+        val before = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", listOf(member))
+
+        Files.delete(firstLink)
+        val secondLink = File(tempDir, "Second.kt").toPath()
+        Files.createSymbolicLink(secondLink, target.toPath())
+        val renamed = member.copy(sourceRoot = secondLink.toFile(), fingerprintFile = secondLink.toFile())
+        val after = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", listOf(renamed))
+
+        (after != before) shouldBe true
+    }
+
     @Test
     fun `fingerprint ignores symlinked files outside the tree`() {
         val root = File(tempDir, "fingerprint-root").apply { mkdirs() }

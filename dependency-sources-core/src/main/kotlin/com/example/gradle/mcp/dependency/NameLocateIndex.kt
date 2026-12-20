@@ -23,8 +23,10 @@ object IndexFormat {
      *     uncompressed cap; indexes built from escaped or uncapped trees must rebuild.
      * v8: identifier tokenization includes Kotlin string-template expressions; indexes
      *     built with template identifiers omitted must rebuild.
+     * v9: template tokenization is source-language aware, short templates include
+     *     backtick-escaped names, and fingerprints include the source root surface path.
      */
-    const val VERSION: Int = 8
+    const val VERSION: Int = 9
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 
@@ -676,6 +678,12 @@ object KeepSetFingerprint {
     }
 
     private fun appendFileFingerprint(digest: MessageDigest, file: File) {
+        // A symlinked source root is canonicalized for traversal, but its surface path
+        // remains part of the indexing contract: single-file roots use that name as the
+        // indexed document path, and readers report the caller-selected root. Include it
+        // before the canonical target so renaming the selected link invalidates the cache.
+        digest.update(file.absoluteFile.absolutePath.toByteArray(Charsets.UTF_8))
+        digest.update(0)
         val canonicalFile =
             try {
                 file.canonicalFile
