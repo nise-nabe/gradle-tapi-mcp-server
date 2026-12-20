@@ -3,6 +3,7 @@ package com.example.gradle.mcp.server
 import com.example.gradle.mcp.DefaultGradleMcpRuntime
 import com.example.gradle.mcp.build.BuildExecutionManager
 import com.example.gradle.mcp.connection.GradleConnectionManager
+import com.example.gradle.mcp.connection.ProjectDirectoryResolver
 import com.example.gradle.mcp.connection.SessionProjectContext
 import com.example.gradle.mcp.createGradleTapiServer
 import com.example.gradle.mcp.protocol.GradleTapiResourceKind
@@ -157,7 +158,8 @@ class McpToolSelectionTest {
 
         withServer(ToolSelection(listOf("minimal")), session = session) { server ->
             server.tools.containsKey("gradle_connection_status") shouldBe false
-            val uri = GradleTapiResourceUri(project, GradleTapiResourceKind.ConnectionStatus).toUri()
+            val canonicalProject = ProjectDirectoryResolver.bestEffortCanonical(project)
+            val uri = GradleTapiResourceUri(canonicalProject, GradleTapiResourceKind.ConnectionStatus).toUri()
             val resource = server.resources.getValue(uri)
 
             val result = runBlocking {
