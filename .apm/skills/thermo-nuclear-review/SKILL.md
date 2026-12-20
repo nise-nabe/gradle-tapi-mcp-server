@@ -17,16 +17,15 @@ Read `workflow-router` only if you have not already routed here.
 
 ## Phase 0 — Setup (once)
 
-Before any `gh` call: resolve `command -v gh` or `/exec-daemon/gh`, then `gh auth status`.
+Read PR metadata with **cursor-github** `get_pull_request` (`owner`, `repo`, `pull_number`) for the head branch, base branch, and title. Use `list_pull_request_files` for the changed file list.
 
 ```bash
-gh pr view N --json headRefName,baseRefName,title,files
 git fetch origin <headRefName>
 git checkout -B <headRefName> origin/<headRefName>
 git diff origin/<baseRefName>...HEAD > /tmp/pr-diff.txt
 ```
 
-If `gh` is unavailable, use `headRefName` / `baseRefName` from the user prompt, Cloud Agent task context, or PR URL — then run the `git fetch` / `checkout` / `diff` commands above without `gh pr view`.
+If cursor-github is unavailable, fall back to `gh pr view N --json headRefName,baseRefName,title,files` after resolving `command -v gh` or `/exec-daemon/gh` and running `gh auth status`. If `gh` is also unavailable, use `headRefName` / `baseRefName` from the user prompt, Cloud Agent task context, or PR URL — then run the `git fetch` / `checkout` / `diff` commands above.
 
 - **ManagePullRequest** `get_ci_status` once when merge-readiness matters (does not return branch names).
 - Record `BASE_SHA=$(git merge-base origin/<baseRefName> HEAD)` optionally for audit notes.
@@ -77,7 +76,7 @@ Merge subagent rows into the findings table (`source: audit`). Deduplicate by pa
 |----------|------|
 | P0–P1 | Fix on branch in Phase 4 before SHIP |
 | P2 | Fix on branch in Phase 4 or block SHIP |
-| P3 | Decide in Phase 3: fix in Phase 4 **or** `gh issue create` — **every P3 row has a terminal plan before Phase 4** |
+| P3 | Decide in Phase 3: fix in Phase 4 **or** file a GitHub issue with `gh issue create` (no built-in create-issue tool) — **every P3 row has a terminal plan before Phase 4** |
 
 Phase 3 is triage/plan only — no code changes. Phase 4 implements all "fix now" rows (P0–P3).
 

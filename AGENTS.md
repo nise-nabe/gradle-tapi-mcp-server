@@ -70,11 +70,12 @@ The generated MCP configs launch `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`, w
 |------|-------------------|
 | Create or update a PR | Built-in **ManagePullRequest** tool (`create_pr` / `update_pr`) |
 | Post PR comment or resolve thread | **ManagePullRequest** (`post_comment`, `resolve_comment`) |
-| PR CI status | **ManagePullRequest** (`get_ci_status`) or `gh pr checks` when auth works |
+| PR CI status | **ManagePullRequest** (`get_ci_status`) |
 | Edit PR labels | **EditPullRequestLabels** tool |
+| Read PR, issue, release, or check metadata | **cursor-github** read tools (`get_pull_request`, `list_pull_request_files`, `list_issues`, `get_issue`, `list_releases`, `list_check_runs_for_ref`, `get_job_logs`, …) |
 | Verify changes locally | `./gradlew build` or canonical MCP verify in `gradle-mcp.mdc` |
 
-Do not rely on bare `gh` before install completes. Set `GH_TOKEN` in Cursor Cloud Secrets when the GitHub App token lacks required scopes.
+Use `gh` only when no built-in tool covers the operation (for example creating an issue, merging a PR, requesting a reviewer, or creating a GitHub Release). If a built-in tool fails, `gh` is a fallback after `gh auth status` succeeds. Do not rely on bare `gh` before install completes. Set `GH_TOKEN` in Cursor Cloud Secrets when a `gh` fallback is needed and the GitHub App token lacks required scopes.
 
 ### Build, test, run
 

@@ -20,9 +20,10 @@ git fetch origin --tags
 LATEST_TAG="$(git tag -l --sort=-v:refname | head -1)"
 echo "Latest tag: ${LATEST_TAG}"
 git tag -l --sort=-v:refname
-gh release list --repo nise-nabe/gradle-tapi-mcp-server
 git log "${LATEST_TAG}"..main --oneline   # 未リリースコミット
 ```
+
+Release 一覧は **cursor-github** `list_releases`（`owner`: `nise-nabe`, `repo`: `gradle-tapi-mcp-server`）で確認する。最新の非 prerelease は `get_latest_release`、タグは `list_tags`。cursor-github が使えないときだけ `gh release list --repo nise-nabe/gradle-tapi-mcp-server` にフォールバックする。
 
 `build.gradle.kts` の `version` が最新タグと一致していることを確認する。一致しない場合は未リリースの変更が `main` に積まれている。
 
@@ -145,7 +146,7 @@ git push origin "v${VERSION}"
 
 ### 4. GitHub Release 作成
 
-`gh auth status` が成功していること（`cloud-github` スキル参照）。
+Release 作成と JAR アセットのアップロードは built-in ツールの対象外なので `gh release create` を使う。`gh auth status` が成功していること（`cloud-github` スキル参照）。
 
 ```bash
 VERSION=X.Y.Z
@@ -213,7 +214,7 @@ timeout 5 env GRADLE_PROJECT_DIR=/workspace java -jar /tmp/test.jar </dev/null |
 
 | スキル | 用途 |
 |--------|------|
-| `cloud-github` | PR 作成（ManagePullRequest）、`gh` 認証 |
+| `cloud-github` | PR 作成（ManagePullRequest）、読み取りは cursor-github、`gh` は built-in でできない操作のフォールバック |
 | `gradle-tapi-mcp` | ビルド検証（`gradle_run_tasks ["build"]`） |
 | `loop-on-ci` | bump PR の CI 待ち |
 
