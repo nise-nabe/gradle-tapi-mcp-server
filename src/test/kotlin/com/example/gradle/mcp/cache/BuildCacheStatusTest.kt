@@ -1,5 +1,6 @@
 package com.example.gradle.mcp.cache
 
+import com.example.gradle.mcp.properties.GradlePropertiesParser
 import com.example.gradle.mcp.build.GradlePropertiesStreamCapture
 import com.example.gradle.mcp.protocol.decodeMcpJsonMap
 import com.example.gradle.mcp.protocol.encodeMcpJsonDynamic
@@ -33,7 +34,7 @@ class BuildCacheStatusTest {
 
     @Test
     fun `GradlePropertiesParser keeps only cache related keys`() {
-        val filtered = GradlePropertiesParser.filterCacheRelated(
+        val filtered = BuildCachePropertyKeys.filterCacheRelated(
             mapOf(
                 "version" to "1.0",
                 "org.gradle.caching" to "true",
