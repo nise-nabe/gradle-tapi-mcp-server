@@ -1375,6 +1375,51 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus clears started tasks from terminal disk progress when finish events are missing`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "terminal-start-without-finish"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = BuildProgressTracker.STATUS_CANCELLED,
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Build cancelled",
+                taskNames = listOf("build"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:00:01Z","type":"TASK_START","displayName":":app:compileJava"}
+            {"ts":"2026-06-14T10:00:02Z","type":"TASK_SUCCESS","displayName":":app:compileJava"}
+            {"ts":"2026-06-14T10:00:03Z","type":"TASK_START","displayName":":app:compileKotlin"}
+            {"ts":"2026-06-14T10:00:04Z","type":"TEST_START","displayName":"com.example.FooTest.bar()","className":"com.example.FooTest","methodName":"bar()","taskPath":":test"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(
+            projectDir,
+            buildId,
+            OutputLimitOptions(),
+            ProgressResponseOptions(includeProgress = true),
+        ).shouldNotBeNull()
+
+        status["status"] shouldBe "cancelled"
+        status["statusSource"] shouldBe "disk"
+        status["progressAvailable"] shouldBe true
+        val progress = status["progress"] as Map<*, *>
+        progress["runningTasks"] shouldBe emptyList<String>()
+        progress["runningTaskCount"] shouldBe 0
+        progress["completedTasks"] shouldBe listOf(":app:compileJava")
+        progress["completedTaskCount"] shouldBe 1
+    }
+
+    @Test
     fun `loadStatus keeps the same test outcome distinct across Gradle tasks`(
         @TempDir projectDir: File,
     ) {

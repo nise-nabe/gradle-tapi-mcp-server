@@ -2,6 +2,7 @@ package com.example.gradle.mcp.build.persistence
 
 import com.example.gradle.mcp.build.BuildProblemSnapshot
 import com.example.gradle.mcp.build.BuildProgressSnapshot
+import com.example.gradle.mcp.build.BuildProgressTracker
 import com.example.gradle.mcp.build.FailedTestSnapshots
 import com.example.gradle.mcp.build.ProgressEventAccumulator
 import com.example.gradle.mcp.build.ProgressEventSnapshot
@@ -49,6 +50,9 @@ internal object DiskBuildProgress {
         for (event in events) {
             event.problem?.let { ProblemsSerializer.mergeDistinct(problems, listOf(it)) }
         }
+        if (isTerminalStatus(status)) {
+            accumulator.clearRunning()
+        }
         return accumulator.snapshot(
             status = status,
             currentOperation = currentOperation,
@@ -62,4 +66,9 @@ internal object DiskBuildProgress {
 
     fun hasActionableProgress(events: List<DiskBuildEvent>): Boolean =
         events.any { event -> event.eventType !in ProgressEventTypes.NON_ACTIONABLE }
+
+    private fun isTerminalStatus(status: String): Boolean =
+        status == BuildProgressTracker.STATUS_SUCCEEDED ||
+            status == BuildProgressTracker.STATUS_FAILED ||
+            status == BuildProgressTracker.STATUS_CANCELLED
 }

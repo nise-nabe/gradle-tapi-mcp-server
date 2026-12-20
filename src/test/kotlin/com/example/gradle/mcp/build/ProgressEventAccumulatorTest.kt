@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 
 class ProgressEventAccumulatorTest {
     @Test
-    fun `disk and accumulator produce the same snapshot for task events`() {
+    fun `disk and accumulator produce the same snapshot for running task events`() {
         val events = listOf(
             DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compile"),
             DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compile"),
@@ -17,7 +17,7 @@ class ProgressEventAccumulatorTest {
 
         val diskSnapshot = DiskBuildProgress.snapshotFromEvents(
             events = events,
-            status = BuildProgressTracker.STATUS_FAILED,
+            status = BuildProgressTracker.STATUS_RUNNING,
             currentOperation = "Gradle tasks: build",
         )
         val accumulator = ProgressEventAccumulator()
@@ -31,7 +31,7 @@ class ProgressEventAccumulatorTest {
             )
         }
         val directSnapshot = accumulator.snapshot(
-            status = BuildProgressTracker.STATUS_FAILED,
+            status = BuildProgressTracker.STATUS_RUNNING,
             currentOperation = "Gradle tasks: build",
             recentEvents = events.map { it.toProgressEvent() },
             totalEventCount = events.size,
@@ -77,6 +77,61 @@ class ProgressEventAccumulatorTest {
         snapshot.runningTasks shouldBe emptyList()
         snapshot.failedTasks shouldBe listOf(":app:broken")
         snapshot.failedTaskCount shouldBe 1
+    }
+
+    @Test
+    fun `disk reconstruction keeps unmatched starts running while the build is running`() {
+        val events = listOf(
+            DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:01:00Z", ProgressEventTypes.TASK_START, ":app:compileKotlin"),
+        )
+
+        val snapshot = DiskBuildProgress.snapshotFromEvents(
+            events = events,
+            status = BuildProgressTracker.STATUS_RUNNING,
+            currentOperation = "Gradle tasks: build",
+        )
+
+        snapshot.runningTasks shouldBe listOf(":app:compileKotlin")
+        snapshot.runningTaskCount shouldBe 1
+        snapshot.completedTasks shouldBe listOf(":app:compileJava")
+    }
+
+    @Test
+    fun `disk reconstruction clears unmatched starts when the build is terminal`() {
+        val events = listOf(
+            DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:01:00Z", ProgressEventTypes.TASK_START, ":app:compileKotlin"),
+            DiskBuildEvent(
+                "2026-06-14T10:01:10Z",
+                ProgressEventTypes.TEST_START,
+                "com.example.FooTest.bar()",
+                testDetails = TestProgressDetailsSnapshot(
+                    className = "com.example.FooTest",
+                    methodName = "bar()",
+                    taskPath = ":app:test",
+                ),
+            ),
+        )
+
+        for (status in listOf(
+            BuildProgressTracker.STATUS_SUCCEEDED,
+            BuildProgressTracker.STATUS_FAILED,
+            BuildProgressTracker.STATUS_CANCELLED,
+        )) {
+            val snapshot = DiskBuildProgress.snapshotFromEvents(
+                events = events,
+                status = status,
+                currentOperation = "Gradle tasks: build",
+            )
+
+            snapshot.status shouldBe status
+            snapshot.runningTasks shouldBe emptyList()
+            snapshot.runningTaskCount shouldBe 0
+            snapshot.completedTasks shouldBe listOf(":app:compileJava")
+        }
     }
 
     @Test
