@@ -76,9 +76,12 @@ class McpBuildRecorderSupport {
                 java.nio.file.Files.move(tmp, target.toPath(),
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING)
             }
-        } catch (Exception ignored) {
-            java.nio.file.Files.deleteIfExists(tmp)
-            target.withWriter('UTF-8') { writer -> writer.write(json) }
+        } catch (Exception error) {
+            try {
+                java.nio.file.Files.deleteIfExists(tmp)
+            } catch (Exception ignored) {
+            }
+            throw error
         }
     }
 
