@@ -389,11 +389,11 @@ class DependencySourcesFacadeTest {
     }
 
     @Test
-    fun `artifacts index uses explicit gradleUserHome for sources jar lookup`() {
+    fun `artifacts index accepts explicit gradleUserHome matching connected home`() {
         val gradleHome = File(tempDir, "explicit-ghome")
         val jar = placeSourcesJar(gradleHome, "com.example", "explicit-lib", "1.0.0")
         val project = File(tempDir, "proj-explicit-ghome").apply { mkdirs() }
-        val access = StubAccess(project, connectedGradleUserHome = File(tempDir, "should-not-use"))
+        val access = StubAccess(project, connectedGradleUserHome = gradleHome)
         val facade = DependencySourcesFacade()
 
         val indexed = facade.index(
@@ -415,6 +415,64 @@ class DependencySourcesFacadeTest {
         hits.shouldHaveSize(1)
         hits.single()["path"] shouldBe "ExplicitLib.kt"
         jar.isFile shouldBe true
+    }
+
+    @Test
+    fun `artifacts index rejects explicit gradleUserHome different from connected home`() {
+        val gradleHome = File(tempDir, "rejected-explicit-ghome")
+        val project = File(tempDir, "proj-rejected-explicit-ghome").apply { mkdirs() }
+        val access = StubAccess(project, connectedGradleUserHome = File(tempDir, "connected-other-home"))
+
+        val error = shouldThrow<IllegalArgumentException> {
+            DependencySourcesFacade().index(
+                mapOf(
+                    "artifacts" to listOf(
+                        mapOf("group" to "com.example", "name" to "rejected-lib", "version" to "1.0.0"),
+                    ),
+                    "gradleUserHome" to gradleHome.absolutePath,
+                ),
+                access,
+            )
+        }
+        error.message shouldContain "connected project's Gradle user home"
+    }
+
+    @Test
+    fun `artifacts index rejects explicit gradleUserHome without connected home`() {
+        val project = File(tempDir, "proj-unconnected-explicit-ghome").apply { mkdirs() }
+        val access = StubAccess(project, connectedGradleUserHome = null)
+
+        val error = shouldThrow<IllegalArgumentException> {
+            DependencySourcesFacade().index(
+                mapOf(
+                    "artifacts" to listOf(
+                        mapOf("group" to "com.example", "name" to "rejected-lib", "version" to "1.0.0"),
+                    ),
+                    "gradleUserHome" to File(tempDir, "some-home").absolutePath,
+                ),
+                access,
+            )
+        }
+        error.message shouldContain "requires a connected project"
+    }
+
+    @Test
+    fun `artifacts index rejects relative explicit gradleUserHome`() {
+        val project = File(tempDir, "proj-relative-explicit-ghome").apply { mkdirs() }
+        val access = StubAccess(project)
+
+        val error = shouldThrow<IllegalArgumentException> {
+            DependencySourcesFacade().index(
+                mapOf(
+                    "artifacts" to listOf(
+                        mapOf("group" to "com.example", "name" to "rejected-lib", "version" to "1.0.0"),
+                    ),
+                    "gradleUserHome" to "relative-home",
+                ),
+                access,
+            )
+        }
+        error.message shouldContain "must be an absolute path"
     }
 
     @Test

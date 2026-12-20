@@ -296,7 +296,7 @@ Canonical end-user workflow (index → search → read, `tokenMode`, keep-set ti
 | `sourcePaths[]` | no | Local trees/jars with optional GAV labels; must stay inside the project directory or the Gradle user home. Use only when the path is already known (workspace or a zip you have). Do not discover paths by listing Gradle user home |
 | `downloadSources` | no | If true with `artifacts[]`, fetch missing `*-sources.jar` into `.gradle/mcp-dependency-sources/jars/` (default false) |
 | `sourcesRepositories` | no | Maven-layout base URL(s) for `downloadSources`. Default: Maven Central. Corporate/air-gapped: pass only the internal mirror (Central is not appended). Optional `user:token@` → HTTP Basic auth |
-| `gradleUserHome` | no | Server-side cache home for `artifacts[]` jar lookup. Override only; do not browse this directory |
+| `gradleUserHome` | no | Server-side cache home for `artifacts[]` jar lookup. Must resolve to the connected project's Gradle user home; do not browse this directory |
 | `forceReindex` | no | Rebuild even on fingerprint hit |
 | `background` | no | Return `indexId` immediately; poll `gradle_get_dependency_sources_index_status` |
 
@@ -330,7 +330,7 @@ Simple-name locate against a prior index (`tokenMode` must match; no silent rein
 | `maxLines` | no | Cap when `line` omitted (default 200) |
 | `sourceRoot` | no | Explicit jar/zip/dir/file inside the project directory or Gradle user home. Optional when search hit / `source-roots.tsv` provides it, or a `*-sources.jar` exists in Maven local / Gradle caches. Pass when neither index nor cache can resolve the root |
 | `tokenMode` | no | Which index side-car to consult (`all`/`idents`; omit tries `all` then `idents`) |
-| `gradleUserHome` | no | Server-side cache home for jar lookup; else connected project. Not a path to browse |
+| `gradleUserHome` | no | Server-side cache home for jar lookup; must resolve to the connected project's Gradle user home. Not a path to browse |
 
 Returns `snippet`, `startLine`, `endLine`, `lineCount`, `truncated`, and resolved `sourceRoot`.
 

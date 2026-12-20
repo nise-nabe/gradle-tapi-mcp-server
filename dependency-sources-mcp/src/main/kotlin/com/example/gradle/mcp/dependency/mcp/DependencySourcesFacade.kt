@@ -26,6 +26,7 @@ import com.example.gradle.mcp.protocol.requiredString
 import com.example.gradle.mcp.protocol.requiredStringList
 import org.gradle.tooling.model.idea.IdeaProject
 import java.io.File
+import java.io.IOException
 
 class DependencySourcesFacade(
     private val store: DependencyIndexStore = DependencyIndexStore(),
@@ -383,9 +384,9 @@ class DependencySourcesFacade(
 
     /**
      * Boundary roots for client-supplied source paths: the connected project
-     * directory and the Gradle user home reported by the Tooling API. The
-     * explicit `gradleUserHome` argument is a cache-home override for jar
-     * lookup only — it must not widen this boundary.
+     * directory and the Gradle user home reported by the Tooling API. An
+     * explicit `gradleUserHome` argument is accepted only when it resolves to
+     * that same cache home, so it must not widen this boundary.
      */
     private fun sourceBoundaryRoots(
         projectDirectory: File,
@@ -399,10 +400,40 @@ class DependencySourcesFacade(
         access: DependencySourcesGradleAccess,
         needsArtifactsLookup: Boolean,
     ): File? {
-        if (explicit != null) return explicit
-        if (!needsArtifactsLookup || projectDirectory == null) return null
-        return access.gradleUserHome(projectDirectory)
+        val connected = projectDirectory?.let(access::gradleUserHome)
+        if (explicit != null) {
+            if (!explicit.isAbsolute) {
+                throw IllegalArgumentException(
+                    "gradleUserHome must be an absolute path and resolve to the connected project's Gradle user home",
+                )
+            }
+            if (connected == null) {
+                throw IllegalArgumentException(
+                    "gradleUserHome requires a connected project with a known Gradle user home; " +
+                        "omit it or connect the project first",
+                )
+            }
+            if (!sameCanonicalFile(explicit, connected)) {
+                throw IllegalArgumentException(
+                    "gradleUserHome must resolve to the connected project's Gradle user home; " +
+                        "omit it or reconnect the project with the desired cache home",
+                )
+            }
+            return connected
+        }
+        if (!needsArtifactsLookup) return null
+        return connected
     }
+
+    private fun sameCanonicalFile(left: File, right: File): Boolean =
+        canonicalOrNull(left) != null && canonicalOrNull(left) == canonicalOrNull(right)
+
+    private fun canonicalOrNull(file: File): File? =
+        try {
+            file.canonicalFile
+        } catch (error: IOException) {
+            null
+        }
 
     private fun parseArtifacts(raw: Any?): List<DependencyArtifactRef> {
         if (raw == null) return emptyList()

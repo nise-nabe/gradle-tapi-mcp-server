@@ -78,7 +78,7 @@ object DependencySourceToolCatalog {
                 "sourcesRepositories" to stringArrayProperty(
                     description = "Maven bases for downloadSources (omit=Central).",
                 ),
-                "gradleUserHome" to stringProperty("Cache home; else connected."),
+                "gradleUserHome" to stringProperty("Must match the connected cache home."),
                 "forceReindex" to booleanProperty("Rebuild on hit."),
                 "background" to booleanProperty("Return indexId immediately (default false)."),
             ),
@@ -142,7 +142,7 @@ object DependencySourceToolCatalog {
                 "maxLines" to integerProperty("Whole-file cap when line omitted (default 200, max 2000)."),
                 "sourceRoot" to stringProperty("Jar/zip/dir/file override; must stay within the project or Gradle user home."),
                 "tokenMode" to stringProperty("Index mode for roots lookup (all|idents)."),
-                "gradleUserHome" to stringProperty("Cache home for *-sources.jar; else connected."),
+                "gradleUserHome" to stringProperty("Must match the connected cache home."),
             ),
             required = listOf("path"),
         )
