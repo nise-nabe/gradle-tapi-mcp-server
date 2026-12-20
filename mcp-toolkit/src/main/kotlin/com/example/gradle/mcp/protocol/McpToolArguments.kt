@@ -18,7 +18,16 @@ fun Map<String, Any>.requiredString(key: String): String {
 }
 
 fun Map<String, Any>.optionalString(key: String): String? =
-    (this[key] as? String)?.takeIf { it.isNotBlank() }
+    when (val value = this[key]) {
+        null -> null
+        is String -> value.takeIf { it.isNotBlank() }
+        // A wrong-typed value must not degrade to "absent": callers would
+        // silently fall back to a default project or argument.
+        else -> throw McpException(
+            McpErrorCode.INVALID_ARGUMENT,
+            "Optional argument must be a string: $key",
+        )
+    }
 
 fun Map<String, Any>.requiredStringList(key: String): List<String> {
     when (val value = this[key]) {

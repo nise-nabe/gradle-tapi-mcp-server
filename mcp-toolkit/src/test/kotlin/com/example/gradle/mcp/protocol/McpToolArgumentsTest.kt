@@ -8,6 +8,31 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
 class McpToolArgumentsTest {
+    @Test
+    fun `optionalString returns null when absent and the value when present`() {
+        emptyMap<String, Any>().optionalString("projectDirectory") shouldBe null
+        mapOf("projectDirectory" to "/repo").optionalString("projectDirectory") shouldBe "/repo"
+        mapOf("projectDirectory" to "  ").optionalString("projectDirectory") shouldBe null
+    }
+
+    @Test
+    fun `optionalString rejects non-string values instead of treating them as absent`() {
+        val error = shouldThrow<McpException> {
+            mapOf("projectDirectory" to 123).optionalString("projectDirectory")
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "projectDirectory"
+
+        shouldThrow<McpException> {
+            mapOf("projectDirectory" to true).optionalString("projectDirectory")
+        }
+        shouldThrow<McpException> {
+            mapOf("projectDirectory" to listOf("/repo")).optionalString("projectDirectory")
+        }
+    }
+
+
     @ParameterizedTest
     @ValueSource(
         strings = [
