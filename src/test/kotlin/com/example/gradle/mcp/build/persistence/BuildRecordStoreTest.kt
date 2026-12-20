@@ -2021,6 +2021,157 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus ignores a report rewrite whose requested tasks belong to another build`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-nonmcp-report-rewrite"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Execution failed for task ':compileKotlin'."}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        // A later non-MCP build running different tasks rewrote the shared report
+        // within the finish-time skew; its diagnostics must not be attributed to
+        // the older compile failure.
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="problems-summary">
+            {"buildName":"build ':'","requestedTasks":"test","documentationLink":"https://docs.gradle.org/9.9.4/userguide/reporting_problems.html","groups":[]}
+            </script>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        status["status"] shouldBe "failed"
+        (status["problems"] as List<*>).none {
+            (it as Map<*, *>)["label"] == "Kotlin compiler: UNRESOLVED_REFERENCE"
+        } shouldBe true
+    }
+
+    @Test
+    fun `loadStatus recovers from a report whose invocation line carries task-bound options`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-report-with-test-filter"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileTestJava'.",
+                taskNames = listOf("test"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileTestJava","outcome":"Compilation failed"}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="problems-summary">
+            {"buildName":"build ':'","requestedTasks":"test --tests com.example.FooTest","documentationLink":"https://docs.gradle.org/9.9.4/userguide/reporting_problems.html","groups":[]}
+            </script>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).any {
+            (it as Map<*, *>)["label"] == "Incompatible types"
+        } shouldBe true
+    }
+
+    @Test
+    fun `loadStatus recovers from a report whose requested tasks match the build`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "cc-matching-report-tasks"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "failed",
+                startedAt = "2026-06-14T10:00:00Z",
+                finishedAt = "2026-06-14T10:02:00Z",
+                failure = "Execution failed for task ':compileKotlin'.",
+                taskNames = listOf("compileKotlin"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_FAIL","displayName":":compileKotlin","outcome":"Execution failed for task ':compileKotlin'."}
+            {"ts":"2026-06-14T10:02:00Z","type":"BUILD_FINISHED","status":"failed"}
+            """.trimIndent() + "\n",
+        )
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="problems-summary">
+            {"buildName":"build ':'","requestedTasks":"compileKotlin","documentationLink":"https://docs.gradle.org/9.9.4/userguide/reporting_problems.html","groups":[]}
+            </script>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"name":"kotlin","displayName":"Kotlin"},{"name":"compiler:error","displayName":"Kotlin Compiler Error"},{"name":"UNRESOLVED_REFERENCE","displayName":"Kotlin compiler: UNRESOLVED_REFERENCE"}],"severity":"ERROR","problemDetails":"Unresolved reference 'missingSymbol'.","contextualLabel":"Kotlin compiler error","locations":[]}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse("2026-06-14T10:02:00.100Z").toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId, OutputLimitOptions(), ProgressResponseOptions())
+            .shouldNotBeNull()
+
+        (status["problems"] as List<*>).any {
+            (it as Map<*, *>)["label"] == "Kotlin compiler: UNRESOLVED_REFERENCE"
+        } shouldBe true
+    }
+
+    @Test
     fun `loadStatus merges Kotlin report locations onto a compiler-message snapshot`(
         @TempDir projectDir: File,
     ) {

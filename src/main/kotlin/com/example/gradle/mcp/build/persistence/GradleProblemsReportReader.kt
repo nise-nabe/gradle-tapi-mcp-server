@@ -46,6 +46,7 @@ internal object GradleProblemsReportReader {
                 ?: artifacts.events.lastOrNull { it.eventType == "BUILD_FINISHED" }?.timestamp,
         )
         val baseline = readBaseline(artifacts.recordDir)
+        val expectedTasks = artifacts.gradleResult?.taskNames.orEmpty()
         return reportFiles(
             projectDirectory,
             startedAtMillis,
@@ -53,8 +54,49 @@ internal object GradleProblemsReportReader {
             baseline,
             artifacts.recordDir,
         )
+            .filter { reportBelongsToBuild(it, expectedTasks) }
             .flatMap { readProblems(it) }
             .filter { it.severity.equals("error", ignoreCase = true) }
+    }
+
+    private val summaryScript =
+        Regex(
+            """(?s)<script type="application/json" id="problems-summary">\s*(.*?)\s*</script>""",
+        )
+
+    /**
+     * The report embeds the invoking build's requested tasks in its
+     * problems-summary payload. A non-MCP Gradle run that rewrites the shared
+     * report within the finish-time skew is otherwise indistinguishable by
+     * modification time; when the summary names different tasks than the
+     * build being restored, the report belongs to that other build. Reports
+     * without a readable summary (older Gradle versions) keep the legacy
+     * time-based behavior.
+     */
+    internal fun reportBelongsToBuild(reportFile: File, expectedTasks: List<String>): Boolean {
+        if (expectedTasks.isEmpty() || !reportFile.isFile) {
+            return true
+        }
+        val requested = runCatching {
+            val html = reportFile.readText()
+            val payload = summaryScript.find(html)?.groupValues?.get(1) ?: return true
+            val summary = mcpJson.parseToJsonElement(payload) as? JsonObject ?: return true
+            (summary["requestedTasks"] as? JsonPrimitive)?.contentOrNull
+        }.getOrNull() ?: return true
+        val reportTasks = requested.split(Regex("\\s+")).filter { it.isNotBlank() }
+        if (reportTasks.isEmpty()) {
+            return true
+        }
+        // The report's requested tasks are the invocation line as typed, so
+        // task-bound options ride along (test --tests com.example.FooTest).
+        // Exact-set matching would reject the build's own report in that
+        // case, and losing a legitimate recovery is worse than the residual
+        // overlap false-positive, so accept when the build's tasks all appear
+        // in the invocation line; fully disjoint invocations are foreign.
+        fun normalize(tasks: List<String>): Set<String> =
+            tasks.map { it.trim().removePrefix(":") }.filter { it.isNotEmpty() }.toSet()
+        val reportTaskSet = normalize(reportTasks)
+        return normalize(expectedTasks).all { it in reportTaskSet }
     }
 
     internal fun reportAlreadyRecovered(recordDir: File): Boolean =
