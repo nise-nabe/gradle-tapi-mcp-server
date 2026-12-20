@@ -342,17 +342,32 @@ class BuildRecordStore(
         if (recovered.isEmpty()) {
             return artifacts
         }
-        val existing = artifacts.gradleFailures ?: GradleBuildFailures()
-        val mergedProblems = ProblemsSerializer.mergedDistinct(existing.problems, recovered)
-        val updated = existing.copy(problems = mergedProblems)
-        if (mergedProblems != existing.problems) {
+        val updated = mergeRecoveredProblemsIntoFailures(artifacts.recordDir, recovered)
+        GradleProblemsReportReader.markReportRecovered(artifacts.recordDir)
+        return artifacts.copy(gradleFailures = updated)
+    }
+
+    /**
+     * Merge recovered report problems into the latest on-disk failures. The
+     * configuration-cache recorder can still be writing test failures while a
+     * terminal status read runs, so the snapshot from the initial load is
+     * stale: re-reading before the write keeps those failures instead of
+     * replacing the file with an older copy.
+     */
+    internal fun mergeRecoveredProblemsIntoFailures(
+        recordDir: File,
+        recovered: List<BuildProblemSnapshot>,
+    ): GradleBuildFailures {
+        val latest = readGradleFailures(recordDir) ?: GradleBuildFailures()
+        val mergedProblems = ProblemsSerializer.mergedDistinct(latest.problems, recovered)
+        val updated = latest.copy(problems = mergedProblems)
+        if (mergedProblems != latest.problems) {
             writeAtomically(
-                File(artifacts.recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
+                File(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE),
                 encodeMcpJson(updated),
             )
         }
-        GradleProblemsReportReader.markReportRecovered(artifacts.recordDir)
-        return artifacts.copy(gradleFailures = updated)
+        return updated
     }
 
     internal fun readGradleResult(recordDir: File): GradleBuildResult? =

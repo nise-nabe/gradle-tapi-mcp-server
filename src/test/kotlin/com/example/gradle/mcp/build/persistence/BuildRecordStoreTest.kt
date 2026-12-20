@@ -2589,4 +2589,48 @@ class BuildRecordStoreTest {
         summary.status shouldBe "failed"
         summary.outcome shouldBe "FAILED"
     }
+    @Test
+    fun `mergeRecoveredProblemsIntoFailures keeps test failures written after the initial read`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "failures-reread"
+        val recordDir = File(projectDir, ".gradle/mcp-builds/$buildId").apply { mkdirs() }
+        // The configuration-cache recorder wrote its shutdown test failures
+        // after the status read's initial snapshot; merging recovered
+        // problems must not drop them.
+        File(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE).writeText(
+            encodeMcpJson(
+                GradleBuildFailures(
+                    testFailures = listOf(
+                        FailedTestSnapshot(
+                            className = "com.example.FooTest",
+                            methodName = "bar",
+                            displayName = "com.example.FooTest.bar",
+                            failureMessage = "boom",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        val updated = store.mergeRecoveredProblemsIntoFailures(
+            recordDir,
+            listOf(
+                BuildProblemSnapshot(
+                    label = "Cannot find symbol",
+                    details = "cannot find symbol",
+                    severity = "error",
+                ),
+            ),
+        )
+
+        updated.testFailures.single().methodName shouldBe "bar"
+        updated.problems.single().label shouldBe "Cannot find symbol"
+        val reread = decodeMcpJson<GradleBuildFailures>(
+            File(recordDir, McpBuildRecordPaths.GRADLE_FAILURES_FILE).readText(),
+        )
+        reread.testFailures.single().methodName shouldBe "bar"
+        reread.problems.single().label shouldBe "Cannot find symbol"
+    }
 }
+
