@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Test
 
 class ProgressEventAccumulatorTest {
     @Test
-    fun `disk and accumulator produce the same snapshot for task events`() {
+    fun `disk and accumulator produce the same snapshot for running task events`() {
         val events = listOf(
             DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compile"),
             DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compile"),
@@ -17,7 +17,7 @@ class ProgressEventAccumulatorTest {
 
         val diskSnapshot = DiskBuildProgress.snapshotFromEvents(
             events = events,
-            status = BuildProgressTracker.STATUS_FAILED,
+            status = BuildProgressTracker.STATUS_RUNNING,
             currentOperation = "Gradle tasks: build",
         )
         val accumulator = ProgressEventAccumulator()
@@ -31,7 +31,7 @@ class ProgressEventAccumulatorTest {
             )
         }
         val directSnapshot = accumulator.snapshot(
-            status = BuildProgressTracker.STATUS_FAILED,
+            status = BuildProgressTracker.STATUS_RUNNING,
             currentOperation = "Gradle tasks: build",
             recentEvents = events.map { it.toProgressEvent() },
             totalEventCount = events.size,
