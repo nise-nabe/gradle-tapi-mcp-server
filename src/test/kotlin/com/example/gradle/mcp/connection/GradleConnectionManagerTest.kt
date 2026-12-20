@@ -858,6 +858,26 @@ class GradleConnectionManagerTest {
     }
 
     @Test
+    fun `releaseSession keeps unheld connections pooled when close is disabled`(@TempDir project: File) {
+        val manager = GradleConnectionManager { _, _, _ -> noopProjectConnection() to null }
+        val session = SessionProjectContext(workspaceProject = null)
+        manager.ensureConnected(
+            ConnectionConfig(projectDirectory = project.path),
+            holder = session,
+        )
+
+        manager.releaseSession(session, closeUnheldConnections = false)
+
+        // Shared-server behavior: the pooled connection outlives the session
+        // and a later session re-attaches to it instead of reconnecting.
+        manager.isConnected(project).shouldBeTrue()
+        val reconnector = SessionProjectContext(workspaceProject = null)
+        manager.attachHolderIfConnected(project, reconnector).shouldBeTrue()
+        manager.releaseSession(reconnector, closeUnheldConnections = false)
+        manager.isConnected(project).shouldBeTrue()
+    }
+
+    @Test
     fun `releaseSession closes pooled connections left without holders`(@TempDir project: File) {
         val manager = GradleConnectionManager { _, _, _ -> noopProjectConnection() to null }
         val session = SessionProjectContext(workspaceProject = null)
