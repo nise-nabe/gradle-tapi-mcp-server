@@ -26,6 +26,15 @@ class StreamableHttpBindTest {
     }
 
     @Test
+    fun `validation accepts non-loopback bind with bearer authentication`() {
+        shouldNotThrow<IllegalArgumentException> {
+            validateStreamableHttpBind(
+                HttpEndpoint(host = "0.0.0.0", bearerToken = "0123456789abcdef"),
+            )
+        }
+    }
+
+    @Test
     fun `validation accepts loopback bind without opt-in`() {
         shouldNotThrow<IllegalArgumentException> {
             validateStreamableHttpBind(HttpEndpoint(host = "127.0.0.1"))

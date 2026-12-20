@@ -91,6 +91,59 @@ class ServerCliOptionsTest {
         }
     }
 
+
+    @Test
+    fun `streamable http accepts bearer token on non-loopback host`() {
+        val token = "0123456789abcdef"
+        val options = ServerCliOptions.parse(
+            arrayOf(
+                "--transport=streamable-http",
+                "--host=0.0.0.0",
+                "--bearer-token=$token",
+            ),
+        )
+
+        options.http.bearerToken shouldBe token
+        options.http.allowUnauthenticatedRemote shouldBe false
+    }
+
+    @Test
+    fun `bearer token environment variable is used when the flag is absent`() {
+        val token = "environment-token-123"
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http"),
+            env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to token),
+        )
+
+        options.http.bearerToken shouldBe token
+    }
+
+    @Test
+    fun `bearer token flag overrides the environment variable`() {
+        val cliToken = "cli-token-123456789"
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--bearer-token=$cliToken"),
+            env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "environment-token-123"),
+        )
+
+        options.http.bearerToken shouldBe cliToken
+    }
+
+    @Test
+    fun `rejects bearer token conflicts and weak shapes`() {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(
+                arrayOf("--allow-unauthenticated-remote", "--bearer-token=0123456789abcdef"),
+            )
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--bearer-token=short"))
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--bearer-token=token with spaces"))
+        }
+    }
+
     @Test
     fun `parses allowed hosts and origins as comma separated lists`() {
         val options = ServerCliOptions.parse(
@@ -175,10 +228,12 @@ class ServerCliOptionsTest {
     }
 
     @Test
-    fun `usage documents the tools and remote opt-in flags`() {
+    fun `usage documents the tools and streamable http security flags`() {
         ServerCliOptions.USAGE shouldContain "--tools=<list>"
         ServerCliOptions.USAGE shouldContain ServerCliOptions.TOOLS_ENV
         ServerCliOptions.USAGE shouldContain "--allow-unauthenticated-remote"
+        ServerCliOptions.USAGE shouldContain "--bearer-token=<token>"
+        ServerCliOptions.USAGE shouldContain ServerCliOptions.HTTP_BEARER_TOKEN_ENV
     }
 
     @Test

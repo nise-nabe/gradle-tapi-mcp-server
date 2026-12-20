@@ -6,12 +6,14 @@ The server speaks **stdio** by default (subprocess per MCP client). To serve MCP
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
 instead:
 
-> **Warning:** Streamable HTTP does not authenticate or authorize clients. Anyone who can
-> reach the endpoint can call every registered tool and read every registered resource. By
-> default this includes running arbitrary Gradle tasks (and therefore project code),
-> cancelling builds, and reading project information. Keep the server on loopback unless
-> remote access is explicitly required and protected by an authenticating reverse proxy.
-> `--allowed-hosts` and `--allowed-origins` are DNS-rebinding protections, not authentication.
+> **Warning:** Streamable HTTP is unauthenticated unless a bearer token is configured.
+> Anyone who can reach an unauthenticated endpoint can call every registered tool and read
+> every registered resource. By default this includes running arbitrary Gradle tasks (and
+> therefore project code), cancelling builds, and reading project information. Keep the
+> server on loopback unless remote access is explicitly required. For remote access,
+> configure bearer authentication and terminate TLS in front of the endpoint; the embedded
+> server itself speaks cleartext HTTP. `--allowed-hosts` and `--allowed-origins` are
+> DNS-rebinding protections, not authentication.
 
 ```bash
 java -jar gradle-tapi-mcp-server-0.18.1.jar \
@@ -31,13 +33,18 @@ Point the client at the endpoint URL instead of launching a subprocess:
 ```
 
 Options (`--help` for the full list): `--transport=stdio|streamable-http` (`http` is an alias),
-`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--allow-unauthenticated-remote`,
-`--tools`. A `--host` value that does not resolve to a loopback address fails startup unless
-`--allow-unauthenticated-remote` is present. That option only acknowledges the exposure; it does not
-add authentication. DNS rebinding protection is on by default and only allows localhost `Host`/`Origin`
-headers — pass `--allowed-hosts` / `--allowed-origins` when exposing the endpoint beyond localhost.
-`GRADLE_PROJECT_DIR` must be set in the server process environment; `env` blocks in client config only
-apply to `command` servers.
+`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--bearer-token`,
+`--allow-unauthenticated-remote`, `--tools`. `--bearer-token` (or the preferred
+`GRADLE_TAPI_HTTP_BEARER_TOKEN` environment variable, which avoids exposing the token in the
+process list) requires every HTTP request to carry `Authorization: Bearer <token>`. Tokens must
+contain at least 16 printable ASCII characters without whitespace. A `--host` value that does not
+resolve to a loopback address fails startup unless bearer authentication is configured or
+`--allow-unauthenticated-remote` is present. The latter only acknowledges the exposure; it does not
+add authentication. Because the embedded endpoint is cleartext HTTP, put remote bearer-authenticated
+deployments behind TLS. DNS rebinding protection is on by default and only allows localhost
+`Host`/`Origin` headers — pass `--allowed-hosts` / `--allowed-origins` when exposing the endpoint
+beyond localhost. `GRADLE_PROJECT_DIR` must be set in the server process environment; `env` blocks
+in client config only apply to `command` servers.
 
 ### Tool registration
 
@@ -91,6 +98,7 @@ are unaffected.
 |----------|-------------|
 | `GRADLE_PROJECT_DIR` | Default project; auto-connect on startup |
 | `GRADLE_TAPI_TOOLS` | Comma-separated tool names and profiles (`all`, `minimal`) to register. `--tools` takes precedence. A blank value is unset |
+| `GRADLE_TAPI_HTTP_BEARER_TOKEN` | Bearer token required on every Streamable HTTP request. `--bearer-token` takes precedence. A blank value is unset |
 | `GRADLE_USER_HOME` | Optional Gradle user home |
 | `GRADLE_VERSION` | Optional explicit Gradle version |
 | `GRADLE_INSTALLATION` | Optional local Gradle installation |
