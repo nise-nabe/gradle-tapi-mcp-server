@@ -2,7 +2,11 @@ rootProject.name = "gradle-tapi-mcp-server"
 
 pluginManagement {
     repositories {
-        gradlePluginPortal()
+        gradlePluginPortal {
+            content {
+                includeGroupByRegex("org\\.jetbrains\\.kotlin(\\..*)?")
+            }
+        }
         mavenCentral()
     }
 }
@@ -10,10 +14,17 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        mavenCentral()
-        maven {
-            url = uri("https://repo.gradle.org/gradle/libs-releases")
+        exclusiveContent {
+            forRepository {
+                maven {
+                    url = uri("https://repo.gradle.org/gradle/libs-releases")
+                }
+            }
+            filter {
+                includeGroup("org.gradle")
+            }
         }
+        mavenCentral()
     }
 }
 
