@@ -1,6 +1,6 @@
 package com.example.gradle.mcp.build
 
-import com.example.gradle.mcp.connection.ProjectDirectoryResolver
+import com.example.gradle.mcp.connection.sameProjectDirectory
 import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.GradleConnector
 import java.io.File
@@ -55,5 +55,5 @@ data class BuildRecord(
 
     fun matchesProject(projectDirectory: File?): Boolean =
         projectDirectory == null ||
-            ProjectDirectoryResolver.sameProject(this.projectDirectory, projectDirectory)
+            sameProjectDirectory(this.projectDirectory, projectDirectory)
 }

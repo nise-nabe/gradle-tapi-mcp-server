@@ -17,12 +17,12 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 
-internal val mcpJson: Json = Json {
+val mcpJson: Json = Json {
     ignoreUnknownKeys = true
     encodeDefaults = true
 }
 
-internal object DynamicMapSerializer : KSerializer<Map<String, Any?>> {
+object DynamicMapSerializer : KSerializer<Map<String, Any?>> {
     override val descriptor: SerialDescriptor = JsonObject.serializer().descriptor
 
     override fun serialize(encoder: Encoder, value: Map<String, Any?>) {
@@ -41,7 +41,7 @@ internal object DynamicMapSerializer : KSerializer<Map<String, Any?>> {
     }
 }
 
-internal fun Any?.toJsonElement(): JsonElement =
+fun Any?.toJsonElement(): JsonElement =
     when (this) {
         null -> JsonNull
         is JsonElement -> this
@@ -62,10 +62,10 @@ internal fun Any?.toJsonElement(): JsonElement =
         else -> JsonPrimitive(toString())
     }
 
-internal fun Map<String, Any?>.toJsonObject(): JsonObject =
+fun Map<String, Any?>.toJsonObject(): JsonObject =
     JsonObject(mapValues { (_, value) -> value.toJsonElement() })
 
-internal fun JsonObject?.toArgumentMap(): Map<String, Any> {
+fun JsonObject?.toArgumentMap(): Map<String, Any> {
     if (this == null) {
         return emptyMap()
     }
@@ -73,7 +73,7 @@ internal fun JsonObject?.toArgumentMap(): Map<String, Any> {
     return mapValues { (_, value) -> value.toKotlinValue() } as Map<String, Any>
 }
 
-internal fun JsonElement.toKotlinValue(): Any? =
+fun JsonElement.toKotlinValue(): Any? =
     when (this) {
         is JsonNull -> null
         is JsonObject -> mapValues { (_, value) -> value.toKotlinValue() }
@@ -87,16 +87,16 @@ internal fun JsonElement.toKotlinValue(): Any? =
         }
     }
 
-internal fun encodeMcpJsonDynamic(value: Any?): String =
+fun encodeMcpJsonDynamic(value: Any?): String =
     mcpJson.encodeToString(JsonElement.serializer(), value.toJsonElement())
 
-internal inline fun <reified T> encodeMcpJson(value: T): String =
+inline fun <reified T> encodeMcpJson(value: T): String =
     mcpJson.encodeToString(value)
 
-internal inline fun <reified T> decodeMcpJson(text: String): T =
+inline fun <reified T> decodeMcpJson(text: String): T =
     mcpJson.decodeFromString(text)
 
-internal fun decodeMcpJsonMap(text: String): Map<String, Any?> {
+fun decodeMcpJsonMap(text: String): Map<String, Any?> {
     val element = mcpJson.parseToJsonElement(text)
     return when (element) {
         is JsonObject -> element.mapValues { (_, value) -> value.toKotlinValue() }

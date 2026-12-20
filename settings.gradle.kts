@@ -19,6 +19,7 @@ dependencyResolutionManagement {
 
 include("mcp-toolkit")
 include("build-output")
+include("build-outcome")
 include("dependency-sources-core")
 include("dependency-sources-mcp")
 include("resolution-model")

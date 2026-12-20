@@ -27,6 +27,7 @@ dependencies {
     implementation(libs.kotlin.logging)
     implementation(project(":mcp-toolkit"))
     implementation(project(":build-output"))
+    implementation(project(":build-outcome"))
     implementation(project(":dependency-sources-mcp"))
     implementation(project(":resolution-model"))
     runtimeOnly(libs.slf4j.simple)

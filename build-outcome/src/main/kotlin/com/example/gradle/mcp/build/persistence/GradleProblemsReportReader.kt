@@ -16,7 +16,7 @@ import java.time.Instant
  * Reads Gradle's HTML problems report when the configuration-cache recorder
  * could not snapshot diagnostics before the build process exited.
  */
-internal object GradleProblemsReportReader {
+object GradleProblemsReportReader {
     private val diagnosticsScript =
         Regex(
             """(?s)<script type="application/json" id="diagnostics">\s*(.*?)\s*</script>""",
