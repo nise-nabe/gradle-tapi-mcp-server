@@ -93,6 +93,34 @@ class ProblemsSerializerTest {
     }
 
     @Test
+    fun `dropCompilerMessagesCoveredByReport keeps errors from same-named files in other directories`() {
+        val coveredMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/app/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val sameNamedMessage = BuildProblemSnapshot(
+            label = "Compilation error",
+            details = "e: file:///repo/lib/src/Foo.kt:12:5 Unresolved reference: missingName",
+            severity = "error",
+        )
+        val reportDiagnostic = BuildProblemSnapshot(
+            label = "Kotlin compiler: UNRESOLVED_REFERENCE",
+            details = "Unresolved reference: missingName",
+            severity = "error",
+            originLocations = listOf(
+                com.example.gradle.mcp.build.ProblemLocationSnapshot(path = "/repo/app/src/Foo.kt", line = 12),
+            ),
+        )
+
+        val result = ProblemsSerializer.dropCompilerMessagesCoveredByReport(
+            listOf(coveredMessage, sameNamedMessage, reportDiagnostic),
+        )
+
+        result shouldBe listOf(sameNamedMessage, reportDiagnostic)
+    }
+
+    @Test
     fun `mergedDistinct filters compiler messages covered by report diagnostics`() {
         val compilerMessage = BuildProblemSnapshot(
             label = "Compilation error",

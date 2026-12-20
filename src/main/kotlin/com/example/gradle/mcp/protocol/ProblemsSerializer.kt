@@ -134,17 +134,26 @@ internal object ProblemsSerializer {
         if (lineMatch == null || report.originLocations.isEmpty()) {
             return true
         }
-        val compilerFile = fileNameOf(lineMatch.groupValues[1])
+        val compilerPath = normalizeCompilerPath(lineMatch.groupValues[1])
         val compilerLine = lineMatch.groupValues[2].toIntOrNull()
         return report.originLocations.any { location ->
             location.line == compilerLine &&
-                compilerFile != null &&
-                fileNameOf(location.path.orEmpty()) == compilerFile
+                sameFilePath(normalizeCompilerPath(location.path.orEmpty()), compilerPath)
         }
     }
 
-    private fun fileNameOf(path: String): String? =
-        path.removePrefix("file://").trimEnd('/').substringAfterLast('/').takeIf { it.isNotEmpty() }
+    private fun normalizeCompilerPath(path: String): String =
+        path.removePrefix("file://").trimEnd('/')
+
+    // Same-named files in different directories must stay distinct, so a bare
+    // file-name comparison is not enough; accept exact equality or a path
+    // boundary suffix in either direction (one side may be relative).
+    private fun sameFilePath(first: String, second: String): Boolean {
+        if (first.isEmpty() || second.isEmpty()) {
+            return false
+        }
+        return first == second || first.endsWith("/$second") || second.endsWith("/$first")
+    }
 
     fun toResponseMaps(problems: List<BuildProblemSnapshot>): List<Map<String, Any?>> =
         problems.map { problem ->
