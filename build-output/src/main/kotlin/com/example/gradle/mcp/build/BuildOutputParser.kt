@@ -50,7 +50,7 @@ object BuildOutputParser {
 
     fun alignResultLine(status: String, summary: BuildSummary): BuildSummary =
         if (
-            status == BuildProgressTracker.STATUS_SUCCEEDED &&
+            status == BuildStatuses.SUCCEEDED &&
             summary.resultLine?.let(::isBuildFailedResultLine) == true
         ) {
             summary.copy(resultLine = null)
@@ -62,7 +62,7 @@ object BuildOutputParser {
         if (summary == null) {
             return null
         }
-        if (status != BuildProgressTracker.STATUS_SUCCEEDED) {
+        if (status != BuildStatuses.SUCCEEDED) {
             return summary
         }
         val resultLine = summary["resultLine"] as? String
@@ -96,9 +96,9 @@ object BuildOutputParser {
 
     fun outcomeFromStatus(status: String): String? =
         when (status) {
-            BuildProgressTracker.STATUS_SUCCEEDED -> "SUCCESS"
-            BuildProgressTracker.STATUS_FAILED -> "FAILED"
-            BuildProgressTracker.STATUS_CANCELLED -> "CANCELLED"
+            BuildStatuses.SUCCEEDED -> "SUCCESS"
+            BuildStatuses.FAILED -> "FAILED"
+            BuildStatuses.CANCELLED -> "CANCELLED"
             else -> null
         }
 }

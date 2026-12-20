@@ -4,7 +4,7 @@ package com.example.gradle.mcp.build
  * Event type strings shared between the Gradle init script (`events.ndjson`),
  * [ProgressEventAccumulator], and [BuildProgressTracker].
  */
-internal object ProgressEventTypes {
+object ProgressEventTypes {
     const val START = "START"
     const val FINISH = "FINISH"
     const val FAIL = "FAIL"

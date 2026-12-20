@@ -103,16 +103,16 @@ class BuildOutputParserTest {
 
     @Test
     fun `maps terminal build status to outcome`() {
-        assertEquals("SUCCESS", BuildOutputParser.outcomeFromStatus(BuildProgressTracker.STATUS_SUCCEEDED))
-        assertEquals("FAILED", BuildOutputParser.outcomeFromStatus(BuildProgressTracker.STATUS_FAILED))
-        assertEquals("CANCELLED", BuildOutputParser.outcomeFromStatus(BuildProgressTracker.STATUS_CANCELLED))
-        assertNull(BuildOutputParser.outcomeFromStatus(BuildProgressTracker.STATUS_RUNNING))
+        assertEquals("SUCCESS", BuildOutputParser.outcomeFromStatus(BuildStatuses.SUCCEEDED))
+        assertEquals("FAILED", BuildOutputParser.outcomeFromStatus(BuildStatuses.FAILED))
+        assertEquals("CANCELLED", BuildOutputParser.outcomeFromStatus(BuildStatuses.CANCELLED))
+        assertNull(BuildOutputParser.outcomeFromStatus(BuildStatuses.RUNNING))
     }
 
     @Test
     fun `succeeded status drops a TestLauncher BUILD FAILED line`() {
         val summary = BuildOutputParser.summaryForTerminalStatus(
-            BuildProgressTracker.STATUS_SUCCEEDED,
+            BuildStatuses.SUCCEEDED,
             "> Task :test\n2 actionable tasks: 1 executed\n",
             "FAILURE: Build failed with an exception.\n\nBUILD FAILED in 4s\n",
         )
@@ -124,7 +124,7 @@ class BuildOutputParserTest {
     @Test
     fun `failed status keeps a BUILD FAILED line`() {
         val summary = BuildOutputParser.summaryForTerminalStatus(
-            BuildProgressTracker.STATUS_FAILED,
+            BuildStatuses.FAILED,
             "",
             "BUILD FAILED in 4s\n",
         )
