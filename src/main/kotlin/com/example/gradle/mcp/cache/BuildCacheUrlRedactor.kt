@@ -21,7 +21,12 @@ internal object BuildCacheUrlRedactor {
     private val SENSITIVE_QUERY_KEY_PATTERN =
         Regex("""(?i)(password|credentials?|token|secret|api[_-]?key|signature|sig|key)""")
 
-    private val userInfoPrefix = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@""")
+    // userInfo ends at the first of / ? # — without excluding them, an @ in
+    // a query value of a path-less URL is mistaken for userInfo and the
+    // query (credentials included) is stripped or corrupted. Whitespace is
+    // not excluded: a malformed URL with a raw space in the password must
+    // still be redacted rather than leak.
+    private val userInfoPrefix = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@?#]+@""")
 
     fun redactUserInfo(url: String): String {
         val trimmed = url.trim()
@@ -57,9 +62,14 @@ internal object BuildCacheUrlRedactor {
             return query
         }
         return query.split('&').joinToString("&") { pair ->
-            val key = pair.substringBefore('=')
+            val rawKey = pair.substringBefore('=')
+            // Match on the decoded name: percent-encoding must not smuggle a
+            // credential parameter past the redactor.
+            val key = runCatching {
+                java.net.URLDecoder.decode(rawKey, Charsets.UTF_8)
+            }.getOrDefault(rawKey)
             if (SENSITIVE_QUERY_KEY_PATTERN.containsMatchIn(key)) {
-                "$key=$REDACTED_VALUE"
+                "$rawKey=$REDACTED_VALUE"
             } else {
                 pair
             }

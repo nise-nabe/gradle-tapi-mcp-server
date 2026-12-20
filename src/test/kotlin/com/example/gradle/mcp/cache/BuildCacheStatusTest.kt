@@ -342,6 +342,27 @@ class BuildCacheStatusTest {
     }
 
     @Test
+    fun `redactUserInfo redacts percent-encoded credential parameter names`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/cache?%74oken=abc123",
+        ) shouldBe "https://cache.example.com/cache?%74oken=***"
+    }
+
+    @Test
+    fun `redactUserInfo does not treat an at sign in a query value as userInfo`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com?x=a@b&token=abc",
+        ) shouldBe "https://cache.example.com?x=a@b&token=***"
+    }
+
+    @Test
+    fun `redactUserInfo strips userInfo with a raw space in the password`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://user:pa ss@cache.example.com/cache",
+        ) shouldBe "https://cache.example.com/cache"
+    }
+
+    @Test
     fun `redactUserInfo preserves escaped separators and unicode hostnames byte for byte`() {
         BuildCacheUrlRedactor.redactUserInfo(
             "https://cache.example.com/store%2Fteam?token=abc",
