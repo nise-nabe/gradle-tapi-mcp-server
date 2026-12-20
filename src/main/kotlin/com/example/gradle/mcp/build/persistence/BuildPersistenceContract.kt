@@ -52,10 +52,7 @@ internal object BuildPersistenceContract {
         ) {
             return ResolvedPersistence(BuildProgressTracker.STATUS_FAILED, TerminalStatusSource.MCP)
         }
-        if (gradleStatus == BuildProgressTracker.STATUS_SUCCEEDED ||
-            gradleStatus == BuildProgressTracker.STATUS_FAILED ||
-            gradleStatus == BuildProgressTracker.STATUS_CANCELLED
-        ) {
+        if (gradleStatus != null && BuildProgressTracker.isTerminalStatus(gradleStatus)) {
             return ResolvedPersistence(gradleStatus, TerminalStatusSource.GRADLE)
         }
         if (gradleStatus == BuildProgressTracker.STATUS_RUNNING) {

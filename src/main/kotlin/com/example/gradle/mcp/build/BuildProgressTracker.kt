@@ -483,6 +483,13 @@ class BuildProgressTracker(
         const val STATUS_CANCELLED = "cancelled"
         const val STATUS_NOT_RUNNING = "not_running"
 
+        /**
+         * Terminal build statuses shared by disk progress reconstruction and
+         * persistence resolution so the two never drift apart.
+         */
+        fun isTerminalStatus(status: String?): Boolean =
+            status == STATUS_SUCCEEDED || status == STATUS_FAILED || status == STATUS_CANCELLED
+
         const val DOWNLOAD_STATUS_DOWNLOADING = "downloading"
         const val DOWNLOAD_STATUS_SUCCEEDED = "succeeded"
         const val DOWNLOAD_STATUS_FAILED = "failed"
