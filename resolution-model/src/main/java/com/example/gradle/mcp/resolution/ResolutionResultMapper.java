@@ -17,9 +17,11 @@ import org.gradle.api.artifacts.result.ResolvedVariantResult;
 import org.gradle.api.artifacts.result.UnresolvedDependencyResult;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -45,9 +47,10 @@ public final class ResolutionResultMapper {
         int componentLimit = maxComponents > 0 ? maxComponents : DEFAULT_MAX_COMPONENTS;
         String filter = normalizeFilter(dependencyFilter);
 
-        // Count every matching element for the truncation flags, but stop
-        // materializing mapped objects once the response cap is reached.
-        List<McpResolvedDependencyEdge> edges = new ArrayList<>();
+        // Count every matching element for the truncation totals. Edges and
+        // components are then selected together so every returned edge
+        // endpoint stays in the returned component list.
+        List<DependencyResult> matchingDependencies = new ArrayList<>();
         Set<String> includedComponentKeys = filter == null ? null : new LinkedHashSet<>();
         int totalDependencies = 0;
         for (DependencyResult dependency : resolutionResult.getAllDependencies()) {
@@ -55,24 +58,59 @@ public final class ResolutionResultMapper {
                 continue;
             }
             totalDependencies++;
+            matchingDependencies.add(dependency);
             if (includedComponentKeys != null) {
                 addComponentKeys(includedComponentKeys, dependency);
             }
-            if (edges.size() < depLimit) {
-                edges.add(toEdge(dependency));
-            }
         }
 
-        List<McpResolvedComponent> components = new ArrayList<>();
+        Map<String, ResolvedComponentResult> candidateComponents = new LinkedHashMap<>();
         int totalComponents = 0;
         for (ResolvedComponentResult component : resolutionResult.getAllComponents()) {
-            if (includedComponentKeys != null
-                    && !includedComponentKeys.contains(componentKey(component.getId()))) {
+            String key = componentKey(component.getId());
+            if (includedComponentKeys != null && !includedComponentKeys.contains(key)) {
                 continue;
             }
             totalComponents++;
-            if (components.size() < componentLimit) {
+            candidateComponents.putIfAbsent(key, component);
+        }
+
+        List<McpResolvedDependencyEdge> edges = new ArrayList<>();
+        Set<String> endpointKeys = new LinkedHashSet<>();
+        for (DependencyResult dependency : matchingDependencies) {
+            if (edges.size() >= depLimit) {
+                break;
+            }
+            Set<String> keys = edgeEndpointKeys(dependency);
+            if (!candidateComponents.keySet().containsAll(keys)) {
+                continue;
+            }
+            int extra = 0;
+            for (String key : keys) {
+                if (!endpointKeys.contains(key)) {
+                    extra++;
+                }
+            }
+            if (endpointKeys.size() + extra > componentLimit) {
+                continue;
+            }
+            endpointKeys.addAll(keys);
+            edges.add(toEdge(dependency));
+        }
+
+        List<McpResolvedComponent> components = new ArrayList<>();
+        int fillerBudget = componentLimit - endpointKeys.size();
+        Set<String> addedComponentKeys = new LinkedHashSet<>();
+        for (ResolvedComponentResult component : resolutionResult.getAllComponents()) {
+            String key = componentKey(component.getId());
+            if (!candidateComponents.containsKey(key) || !addedComponentKeys.add(key)) {
+                continue;
+            }
+            if (endpointKeys.contains(key)) {
                 components.add(toComponent(component));
+            } else if (fillerBudget > 0) {
+                components.add(toComponent(component));
+                fillerBudget--;
             }
         }
 
@@ -84,8 +122,8 @@ public final class ResolutionResultMapper {
                 toIdentity(root.getId()),
                 components,
                 edges,
-                totalComponents > componentLimit,
-                totalDependencies > depLimit,
+                components.size() < totalComponents,
+                edges.size() < totalDependencies,
                 totalComponents,
                 totalDependencies
         );
@@ -244,12 +282,18 @@ public final class ResolutionResultMapper {
     }
 
     private static void addComponentKeys(Set<String> keys, DependencyResult dependency) {
+        keys.addAll(edgeEndpointKeys(dependency));
+    }
+
+    private static Set<String> edgeEndpointKeys(DependencyResult dependency) {
+        Set<String> keys = new LinkedHashSet<>();
         if (dependency instanceof ResolvedDependencyResult resolved) {
             keys.add(componentKey(resolved.getFrom().getId()));
             keys.add(componentKey(resolved.getSelected().getId()));
         } else {
             keys.add(componentKey(((UnresolvedDependencyResult) dependency).getFrom().getId()));
         }
+        return keys;
     }
 
     static String componentKey(McpResolvedComponentIdentity identity) {

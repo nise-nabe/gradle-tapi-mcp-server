@@ -12,10 +12,12 @@ import org.gradle.api.artifacts.result.UnresolvedDependencyResult;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Proxy;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -110,12 +112,69 @@ class ResolutionResultMapperTest {
                 resolution(root, dependencies, components), 2, 1
         );
 
-        assertEquals(2, result.getDependencies().size());
+        assertEquals(0, result.getDependencies().size());
         assertTrue(result.isDependenciesTruncated());
         assertEquals(3, result.getTotalDependencyCount());
         assertEquals(1, result.getComponents().size());
         assertTrue(result.isComponentsTruncated());
         assertEquals(4, result.getTotalComponentCount());
+        assertReturnedEdgeEndpointsArePresent(result);
+    }
+
+    @Test
+    void mapKeepsReturnedEdgeEndpointsInsideTruncatedComponents() {
+        ResolvedComponentResult root = component(moduleId("g:root:1", "g", "root", "1"));
+        ResolvedComponentResult a = component(moduleId("g:a:1", "g", "a", "1"));
+        ResolvedComponentResult b = component(moduleId("g:b:1", "g", "b", "1"));
+        ResolvedComponentResult c = component(moduleId("g:c:1", "g", "c", "1"));
+        Set<DependencyResult> dependencies = new LinkedHashSet<>(List.of(
+                edge(root, selector("g", "a", "1"), a),
+                edge(root, selector("g", "b", "1"), b),
+                edge(a, selector("g", "c", "1"), c)
+        ));
+        Set<ResolvedComponentResult> components = new LinkedHashSet<>(List.of(root, a, b, c));
+
+        McpDependencyResolution result = ResolutionResultMapper.map(
+                ":app", "runtimeClasspath", null,
+                resolution(root, dependencies, components), 2, 2
+        );
+
+        assertEquals(1, result.getDependencies().size());
+        assertEquals(2, result.getComponents().size());
+        assertTrue(result.isDependenciesTruncated());
+        assertTrue(result.isComponentsTruncated());
+        assertEquals(3, result.getTotalDependencyCount());
+        assertEquals(4, result.getTotalComponentCount());
+        assertReturnedEdgeEndpointsArePresent(result);
+    }
+
+    @Test
+    void mapKeepsUnresolvedEdgeFromInsideTruncatedComponents() {
+        ResolvedComponentResult root = component(moduleId("g:root:1", "g", "root", "1"));
+        ResolvedComponentResult a = component(moduleId("g:a:1", "g", "a", "1"));
+        DependencyResult missing = stub(UnresolvedDependencyResult.class, Map.of(
+                "getFrom", root,
+                "getRequested", selector("o", "missing", "1")
+        ));
+        Set<DependencyResult> dependencies = new LinkedHashSet<>(List.of(
+                missing,
+                edge(root, selector("g", "a", "1"), a)
+        ));
+        Set<ResolvedComponentResult> components = new LinkedHashSet<>(List.of(root, a));
+
+        McpDependencyResolution result = ResolutionResultMapper.map(
+                ":app", "runtimeClasspath", null,
+                resolution(root, dependencies, components), 2, 1
+        );
+
+        assertEquals(1, result.getDependencies().size());
+        assertFalse(result.getDependencies().get(0).isResolved());
+        assertEquals(1, result.getComponents().size());
+        assertTrue(result.isDependenciesTruncated());
+        assertTrue(result.isComponentsTruncated());
+        assertEquals(2, result.getTotalDependencyCount());
+        assertEquals(2, result.getTotalComponentCount());
+        assertReturnedEdgeEndpointsArePresent(result);
     }
 
     @Test
@@ -144,7 +203,7 @@ class ResolutionResultMapperTest {
                 Set.of("g:root:1", "com.google.guava:guava:31.1-jre"),
                 result.getComponents().stream()
                         .map(component -> component.getId().getDisplayName())
-                        .collect(java.util.stream.Collectors.toSet())
+                        .collect(Collectors.toSet())
         );
         assertEquals(2, result.getTotalComponentCount());
     }
@@ -171,6 +230,18 @@ class ResolutionResultMapperTest {
         assertEquals(2, result.getDependencies().size());
         assertEquals(2, result.getTotalDependencyCount());
         assertFalse(result.getDependencies().get(1).isResolved());
+    }
+
+    private static void assertReturnedEdgeEndpointsArePresent(McpDependencyResolution result) {
+        Set<String> componentKeys = result.getComponents().stream()
+                .map(component -> ResolutionResultMapper.componentKey(component.getId()))
+                .collect(Collectors.toCollection(HashSet::new));
+        for (McpResolvedDependencyEdge edge : result.getDependencies()) {
+            assertTrue(componentKeys.contains(ResolutionResultMapper.componentKey(edge.getFrom())));
+            if (edge.getSelected() != null) {
+                assertTrue(componentKeys.contains(ResolutionResultMapper.componentKey(edge.getSelected())));
+            }
+        }
     }
 
     private static ResolutionResult resolution(
