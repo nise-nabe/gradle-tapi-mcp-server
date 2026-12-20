@@ -710,22 +710,8 @@ object KeepSetFingerprint {
         digest.update(canonicalFile.absolutePath.toByteArray(Charsets.UTF_8))
         digest.update(0)
         val children = ArrayList<Pair<File, BasicFileAttributes>>()
-        Files.walk(canonicalFile.toPath()).use { stream ->
-            val iterator = stream.iterator()
-            while (iterator.hasNext()) {
-                val child = iterator.next()
-                val childAttrs =
-                    try {
-                        Files.readAttributes(child, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-                    } catch (error: IOException) {
-                        null
-                    }
-                if (childAttrs != null && childAttrs.isRegularFile &&
-                    SourcesJarCorpus.isSourceFile(child.fileName?.toString() ?: "")
-                ) {
-                    children.add(child.toFile() to childAttrs)
-                }
-            }
+        forEachSourceFileNoFollow(canonicalFile.toPath()) { child, childAttrs ->
+            children.add(child.toFile() to childAttrs)
         }
         children
             .sortedBy { it.first.absolutePath }

@@ -3,10 +3,12 @@ package com.example.gradle.mcp.dependency
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.Assertions.assertTimeoutPreemptively
+import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.time.Duration
 
 class SourceCorpusTest {
@@ -76,6 +78,30 @@ class SourceCorpusTest {
         documents.single().text.length shouldBe 10
     }
 
+
+
+    @Test
+    fun `directory corpus and fingerprint skip unreadable subdirectories`() {
+        assumeTrue(tempDir.toPath().fileSystem.supportedFileAttributeViews().contains("posix"))
+        val root = File(tempDir, "permission-root").apply { mkdirs() }
+        File(root, "Inside.kt").writeText("class Inside\n")
+        val unreadable = File(root, "unreadable").apply { mkdirs() }
+        File(unreadable, "Hidden.kt").writeText("class Hidden\n")
+        val permissions = PosixFilePermissions.fromString("---------")
+        val readablePermissions = PosixFilePermissions.fromString("rwx------")
+        Files.setPosixFilePermissions(unreadable.toPath(), permissions)
+        try {
+            val member = KeepSetMember(gav = "local:root:0", sourceRoot = root)
+
+            val documents = SourceTreeCorpus.load(member)
+            val fingerprint = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", listOf(member))
+
+            documents.map { it.path } shouldContainExactly listOf("Inside.kt")
+            fingerprint.length shouldBe 64
+        } finally {
+            Files.setPosixFilePermissions(unreadable.toPath(), readablePermissions)
+        }
+    }
 
     @Test
     fun `fingerprint changes when a source file symlink is renamed`() {
