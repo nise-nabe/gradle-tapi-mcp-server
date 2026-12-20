@@ -1306,6 +1306,35 @@ class DependencySourcesFacadeTest {
         error.message shouldBe "Index job not found: ${job.indexId}"
     }
 
+    @Test
+    fun `indexStatus keeps own jobs visible even when the project leaves the caller scope`() {
+        val project = File(tempDir, "proj-owned").apply { mkdirs() }
+        val jobs = DependencySourcesIndexJobs()
+        val facade = DependencySourcesFacade(indexJobs = jobs)
+        val owner = Object()
+        val ownerAccess = object : DependencySourcesGradleAccess {
+            override fun resolveProjectDirectory(args: Map<String, Any>): File = project
+            override fun <T> withConnection(projectDirectory: File, block: (ProjectConnection) -> T): T =
+                error("unused")
+            override fun <T> withNoActiveBuild(projectDirectory: File, block: () -> T): T = block()
+            override fun indexJobOwner(): Any = owner
+            override fun requireIndexVisible(projectDirectory: File) {
+                throw IllegalStateException("not visible")
+            }
+        }
+        val job = jobs.start(
+            projectDirectory = project,
+            tokenMode = "idents",
+            projectPath = null,
+            ownerKey = owner,
+        ) {
+            mapOf("docCount" to 1, "memberCount" to 1)
+        }
+
+        val status = facade.indexStatus(mapOf("indexId" to job.indexId), ownerAccess)
+        status["indexId"] shouldBe job.indexId
+    }
+
     private fun placeSourcesJar(
         gradleUserHome: File,
         group: String,

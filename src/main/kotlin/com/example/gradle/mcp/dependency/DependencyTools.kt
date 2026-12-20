@@ -96,6 +96,8 @@ private class RuntimeDependencySourcesAccess(
     override fun <T> withConnection(projectDirectory: File, block: (ProjectConnection) -> T): T =
         runtime.connectionManager.withConnectionResult(projectDirectory, block)
 
+    override fun indexJobOwner(): Any? = session
+
     override fun requireIndexVisible(projectDirectory: File) {
         if (session == null) {
             return

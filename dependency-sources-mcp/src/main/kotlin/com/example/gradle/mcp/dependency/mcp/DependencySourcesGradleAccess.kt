@@ -28,4 +28,10 @@ interface DependencySourcesGradleAccess {
      */
     fun requireIndexVisible(projectDirectory: File) {
     }
+
+    /**
+     * Opaque identity of the indexing caller. A session always sees the jobs
+     * it started itself, even after disconnecting the job's project.
+     */
+    fun indexJobOwner(): Any? = null
 }
