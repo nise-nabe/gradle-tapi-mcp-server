@@ -76,16 +76,20 @@ internal class ClientConnectionBuildNotifier(
         }
         scope.launch(orderedDispatcher) {
             try {
-                runCatching {
-                    connection.sendLoggingMessage(
-                        LoggingMessageNotification(
-                            LoggingMessageNotificationParams(
-                                level = level,
-                                logger = "gradle-build",
-                                data = buildJsonObject { put("message", message) },
+                // Re-check at send time: a logging/setLevel that arrives while
+                // this notification is queued must apply to it as well.
+                if (logLevelAccepted(level)) {
+                    runCatching {
+                        connection.sendLoggingMessage(
+                            LoggingMessageNotification(
+                                LoggingMessageNotificationParams(
+                                    level = level,
+                                    logger = "gradle-build",
+                                    data = buildJsonObject { put("message", message) },
+                                ),
                             ),
-                        ),
-                    )
+                        )
+                    }
                 }
             } finally {
                 inFlight.release()
