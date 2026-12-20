@@ -253,23 +253,20 @@ class CapturingStreams(
         stderrCapture.finish()
     }
 
-    fun appendStdoutForTests(text: String) {
-        val bytes = text.toByteArray(Charset.defaultCharset())
-        stdoutCapture.append(bytes, 0, bytes.size)
-    }
+    /**
+     * Canonical writer ends of the capture streams. These are the same
+     * streams [applyTo] wires into the Tooling API launcher, so anything
+     * written here is indistinguishable from build output.
+     */
+    fun stdoutPrintStream(): PrintStream =
+        PrintStream(TailOutputStream(stdoutCapture), true, Charset.defaultCharset())
 
-    fun appendStderrForTests(text: String) {
-        val bytes = text.toByteArray(Charset.defaultCharset())
-        stderrCapture.append(bytes, 0, bytes.size)
-    }
+    fun stderrPrintStream(): PrintStream =
+        PrintStream(TailOutputStream(stderrCapture), true, Charset.defaultCharset())
 
     fun applyTo(launcher: org.gradle.tooling.ConfigurableLauncher<*>) {
-        launcher.setStandardOutput(
-            PrintStream(TailOutputStream(stdoutCapture), true, Charset.defaultCharset()),
-        )
-        launcher.setStandardError(
-            PrintStream(TailOutputStream(stderrCapture), true, Charset.defaultCharset()),
-        )
+        launcher.setStandardOutput(stdoutPrintStream())
+        launcher.setStandardError(stderrPrintStream())
     }
 
     private class TailOutputStream(

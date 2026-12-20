@@ -1,5 +1,7 @@
 package com.example.gradle.mcp.protocol
 
+import com.example.gradle.mcp.support.appendStdoutForTests
+import com.example.gradle.mcp.support.appendStderrForTests
 import com.example.gradle.mcp.DefaultGradleMcpRuntime
 import com.example.gradle.mcp.build.BuildExecutionManager
 import com.example.gradle.mcp.build.CapturingStreams

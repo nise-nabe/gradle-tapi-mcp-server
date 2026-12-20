@@ -1,5 +1,7 @@
 package com.example.gradle.mcp.build
 
+import com.example.gradle.mcp.support.appendStdoutForTests
+import com.example.gradle.mcp.support.appendStderrForTests
 import com.example.gradle.mcp.model.OutputLimitOptions
 import com.example.gradle.mcp.protocol.ProgressResponseOptions
 import com.example.gradle.mcp.support.succeededTracker
