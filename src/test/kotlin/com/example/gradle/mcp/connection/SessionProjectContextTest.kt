@@ -46,6 +46,29 @@ class SessionProjectContextTest {
     }
 
     @Test
+    fun `reconnecting the workspace project lists it once`(@TempDir workspace: File) {
+        val session = SessionProjectContext(workspaceProject = workspace)
+
+        session.onConnected(workspace)
+
+        session.knownProjects() shouldBe listOf(workspace.canonicalFile)
+        session.defaultProject() shouldBe workspace.canonicalFile
+        session.isKnown(workspace).shouldBeTrue()
+    }
+
+    @Test
+    fun `seeding the workspace project lists it once`(@TempDir workspace: File) {
+        val session = SessionProjectContext(
+            workspaceProject = workspace,
+            seedProjectDirectories = listOf(workspace),
+        )
+
+        session.knownProjects() shouldBe listOf(workspace.canonicalFile)
+        session.defaultProject() shouldBe workspace.canonicalFile
+        session.isKnown(workspace).shouldBeTrue()
+    }
+
+    @Test
     fun `connected projects are known even with a different workspace`(
         @TempDir workspace: File,
         @TempDir connected: File,

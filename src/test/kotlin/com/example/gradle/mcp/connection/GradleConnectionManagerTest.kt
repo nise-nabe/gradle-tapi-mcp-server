@@ -920,4 +920,23 @@ class GradleConnectionManagerTest {
         status["defaultProjectDirectory"] shouldBe projectA.canonicalFile.path
         status["connected"] shouldBe true
     }
+
+    @Test
+    fun `statusForSession lists the workspace once after reconnecting it`(
+        @TempDir workspace: File,
+    ) {
+        val manager = GradleConnectionManager()
+        manager.seedNoopConnections(workspace)
+        val session = SessionProjectContext(workspaceProject = workspace)
+        session.onConnected(workspace)
+
+        val status = manager.statusForSession(session)
+
+        @Suppress("UNCHECKED_CAST")
+        val connections = status["connections"] as List<Map<String, Any?>>
+        connections.map { it["projectDirectory"] } shouldBe listOf(workspace.canonicalFile.path)
+        connections.shouldHaveSize(1)
+        status["defaultProjectDirectory"] shouldBe workspace.canonicalFile.path
+        status["connected"] shouldBe true
+    }
 }
