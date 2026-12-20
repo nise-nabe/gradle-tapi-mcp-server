@@ -6,15 +6,15 @@ manifest_targets:
 dependencies:
 - repo_url: _local/gradle-tapi-mcp
   name: gradle-tapi-mcp
-  version: 0.18.0
+  version: 0.18.1
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:5351cd2d55418ade8c0f2475b854d84bec0a17a700febae4a6f0e4cdbe0fd10a
+  content_hash: sha256:c8a29e24588a82b118d7fe6c433eeaa9b8647d07b04deefe485bcc1eb5d2d7c8
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
-    fingerprint: sha256:d4919ff6f9500e8a0e438fcdc31462c5270d6610c0b0632ab82795cf5b2fded2
+    fingerprint: sha256:9e9304f1bad3e6b34aa9be09a7a4aaccfc0bda57f4f3803abccb40358dc37780
     marketplace:
       name: apm-p-8ed7f935
       path: ./.agents/plugins
