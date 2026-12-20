@@ -1770,6 +1770,70 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `loadStatus flags a silent running record as possibly orphaned`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "orphaned-running"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_START","displayName":":compileJava"}
+            """.trimIndent() + "\n",
+        )
+        // No live writer: the events file has been silent far beyond the
+        // heartbeat interval, so the owning server and daemon are gone.
+        File(projectDir, ".gradle/mcp-builds/$buildId/events.ndjson")
+            .setLastModified(Instant.now().minusSeconds(180).toEpochMilli())
+
+        val status = store.loadAssembledStatus(projectDir, buildId).shouldNotBeNull()
+
+        status["status"] shouldBe "running"
+        status["possiblyOrphaned"] shouldBe true
+    }
+
+    @Test
+    fun `loadStatus does not flag a live running record as orphaned`(
+        @TempDir projectDir: File,
+    ) {
+        val buildId = "live-running"
+        store.writeGradleResultToDisk(
+            projectDir,
+            buildId,
+            gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+        )
+        store.writeDiskFile(
+            projectDir,
+            buildId,
+            McpBuildRecordPaths.EVENTS_FILE,
+            """
+            {"ts":"2026-06-14T10:01:00Z","type":"TASK_START","displayName":":compileJava"}
+            """.trimIndent() + "\n",
+        )
+
+        val status = store.loadAssembledStatus(projectDir, buildId).shouldNotBeNull()
+
+        status["status"] shouldBe "running"
+        status.containsKey("possiblyOrphaned") shouldBe false
+    }
+
+    @Test
     fun `loadStatus does not freeze problems report recovery while the build is still running`(
         @TempDir projectDir: File,
     ) {

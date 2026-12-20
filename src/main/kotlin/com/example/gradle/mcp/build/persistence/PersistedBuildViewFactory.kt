@@ -131,6 +131,12 @@ internal object PersistedBuildViewFactory {
             stderr = artifacts.stderr,
             statusSource = BuildStatusView.SOURCE_DISK,
             recordDirectory = artifacts.recordDir.absolutePath,
+            possiblyOrphaned = BuildPersistenceContract.isPossiblyOrphaned(
+                status = status,
+                events = events,
+                eventsLastModified = artifacts.eventsLastModified,
+                startedAt = artifacts.mcpResult?.startedAt ?: artifacts.gradleResult?.startedAt,
+            ),
         )
     }
 
