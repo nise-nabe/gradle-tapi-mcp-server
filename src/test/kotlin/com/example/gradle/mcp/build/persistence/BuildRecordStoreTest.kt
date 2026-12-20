@@ -2301,6 +2301,27 @@ class BuildRecordStoreTest {
     }
 
     @Test
+    fun `report recovery ignores a rewrite long after a stale running record went silent`(
+        @TempDir projectDir: File,
+    ) {
+        val artifacts = staleRunningArtifacts(projectDir)
+        writeProblemsReport(projectDir, "2026-06-14T10:05:00Z")
+
+        GradleProblemsReportReader.problemsForFailedCompile(artifacts, "running", true) shouldBe emptyList()
+    }
+
+    @Test
+    fun `report recovery accepts a rewrite near a running build last sign of life`(
+        @TempDir projectDir: File,
+    ) {
+        val artifacts = staleRunningArtifacts(projectDir)
+        writeProblemsReport(projectDir, "2026-06-14T10:01:00.300Z")
+
+        GradleProblemsReportReader.problemsForFailedCompile(artifacts, "running", true)
+            .map { it.label } shouldBe listOf("Incompatible types")
+    }
+
+    @Test
     fun `loadStatus does not restore a non-MCP report rewrite inside the previous two-second window`(
         @TempDir projectDir: File,
     ) {
@@ -2846,6 +2867,41 @@ class BuildRecordStoreTest {
         )
         reread.testFailures.single().methodName shouldBe "bar"
         reread.problems.single().label shouldBe "Cannot find symbol"
+    }
+
+    private fun staleRunningArtifacts(projectDir: File): PersistedBuildArtifacts {
+        val buildId = "stale-running-direct"
+        val recordDir = File(projectDir, ".gradle/mcp-builds/" + buildId).apply { mkdirs() }
+        return PersistedBuildArtifacts(
+            recordDir = recordDir,
+            gradleResult = gradleBuildResult(
+                buildId = buildId,
+                status = "running",
+                startedAt = "2026-06-14T10:00:00Z",
+                taskNames = listOf("compileJava"),
+            ),
+            mcpResult = null,
+            stdout = com.example.gradle.mcp.build.CapturedStreamSnapshot("", 0),
+            stderr = com.example.gradle.mcp.build.CapturedStreamSnapshot("", 0),
+            events = listOf(
+                DiskBuildEvent("2026-06-14T10:01:00Z", "TASK_FAIL", ":compileJava", "Compilation failed"),
+            ),
+            eventsLastModified = Instant.parse("2026-06-14T10:01:00Z"),
+        )
+    }
+
+    private fun writeProblemsReport(projectDir: File, modifiedAt: String) {
+        val reportDir = File(projectDir, "build/reports/problems").apply { mkdirs() }
+        File(reportDir, "problems-report.html").writeText(
+            """
+            <html><body>
+            <script type="application/json" id="diagnostics">
+            [{"problemId":[{"displayName":"Incompatible types"}],"severity":"ERROR","problemDetails":"incompatible types"}]
+            </script>
+            </body></html>
+            """.trimIndent(),
+        )
+        File(reportDir, "problems-report.html").setLastModified(Instant.parse(modifiedAt).toEpochMilli())
     }
 }
 
