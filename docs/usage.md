@@ -67,9 +67,9 @@ Accepted shapes are a separate value (`--project-dir /other`), `=value` (`--proj
 `prepareTasks` is checked with the same rules. Tokens after `--` are task names, not options.
 
 `--project-cache-dir` is accepted because it does not retarget the build: the same project,
-build file, settings file, and included builds are used, and only project-local Gradle state
-is written to the selected directory. The value is not confined to the project directory, so
-treat it as a caller-controlled write location.
+build file, settings file, and included builds are used. Gradle writes project-local state
+to the selected directory instead of `<project>/.gradle`. The value is not confined to the
+project directory, so treat it as a caller-controlled write location.
 
 These names are the environment and execution options in the [Gradle command-line interface](https://docs.gradle.org/9.9.4/userguide/command_line_interface.html). `gradle.user.home` is the system property in [Build Environment](https://docs.gradle.org/9.9.4/userguide/build_environment.html). Tooling API `ConfigurableLauncher` arguments can override the project directory and Gradle user home configured on the connector ([Javadoc](https://docs.gradle.org/9.9.4/javadoc/org/gradle/tooling/ConfigurableLauncher.html)).
 

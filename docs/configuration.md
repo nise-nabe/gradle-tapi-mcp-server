@@ -7,11 +7,11 @@ The server speaks **stdio** by default (subprocess per MCP client). To serve MCP
 instead:
 
 > **Warning:** Streamable HTTP does not authenticate or authorize clients. Anyone who can
-> reach the endpoint can call every registered tool, including running arbitrary Gradle
-> tasks (and therefore project code), cancelling builds, and reading project information.
-> Keep the server on loopback, or expose it only behind a trusted network boundary or an
-> authenticating reverse proxy. `--allowed-hosts` and `--allowed-origins` are DNS-rebinding
-> protections, not authentication.
+> reach the endpoint can call every registered tool and read every registered resource. By
+> default this includes running arbitrary Gradle tasks (and therefore project code),
+> cancelling builds, and reading project information. Keep the server on loopback unless
+> remote access is explicitly required and protected by an authenticating reverse proxy.
+> `--allowed-hosts` and `--allowed-origins` are DNS-rebinding protections, not authentication.
 
 ```bash
 java -jar gradle-tapi-mcp-server-0.18.1.jar \
