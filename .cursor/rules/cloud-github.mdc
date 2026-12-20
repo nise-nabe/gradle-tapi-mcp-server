@@ -1,9 +1,11 @@
 ---
-description: GitHub and PR workflows for Cursor Cloud Agents — prefer ManagePullRequest over gh CLI
+description: GitHub and PR workflows for Cursor Cloud Agents — built-in tools first, gh only as fallback
 alwaysApply: true
 ---
 
 # Cloud GitHub operations
+
+Use built-in tools first. Keep `gh` as an explicit fallback when those tools cannot do the operation.
 
 In Cursor Cloud, do **not** assume `gh` is on PATH before `.cursor/install.sh` completes.
 
@@ -12,18 +14,26 @@ In Cursor Cloud, do **not** assume `gh` is on PATH before `.cursor/install.sh` c
 - Write GitHub issues, pull requests, and PR/issue comments in **English** (titles and bodies).
 - User-facing chat in this repo may still be in Japanese when the user prefers it.
 
-## Pull requests
+## Built-in tools
 
-- Use the built-in **ManagePullRequest** tool for `create_pr`, `update_pr`, `post_comment`, `resolve_comment`, and `get_ci_status`.
+- Use **ManagePullRequest** for `create_pr`, `update_pr`, `post_comment`, `resolve_comment`, and `get_ci_status`.
 - Use **EditPullRequestLabels** for label changes.
-- Do not run `gh pr create` / `gh pr edit` unless ManagePullRequest fails and `gh auth status` succeeds.
+- Use **cursor-github** read tools for GitHub lookups: `get_pull_request`, `list_pull_request_files`, `get_pull_request_diff`, `list_pull_request_review_comments`, `list_issues`, `get_issue`, `list_releases`, `list_tags`, `list_check_runs_for_ref`, `get_job_logs`, and the other read tools on that server.
+- Fall back to `gh pr create` / `gh pr edit` / `gh pr checks` only when the matching built-in tool is unavailable or fails and `gh auth status` succeeds.
 
 ## GitHub CLI fallback
 
-When a skill requires `gh` (CI checks, PR comments, API calls):
+Use `gh` when no built-in tool covers the operation, for example:
+
+- creating an issue (`gh issue create`)
+- merging a pull request
+- requesting a reviewer
+- creating a GitHub Release with assets (`gh release create`)
+
+When a fallback `gh` call is required:
 
 1. Resolve: `command -v gh` or `/exec-daemon/gh`
 2. Verify: `gh auth status`
-3. If either step fails, stop — do not loop on missing `gh`. Use ManagePullRequest for PRs or `./gradlew build` for local verification.
+3. If either step fails, stop — do not loop on missing `gh`. Use the built-in tools for operations they cover, or `./gradlew build` for local verification.
 
 Do not install `gh` in agent sessions. See `.agents/skills/cloud-github/SKILL.md`.
