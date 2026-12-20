@@ -7,17 +7,26 @@ data class IdentifierOccurrence(
 )
 
 object IdentifierLexer {
-    fun tokenize(source: String, mode: TokenMode): List<IdentifierOccurrence> {
+    fun tokenize(
+        source: String,
+        mode: TokenMode,
+        recognizeStringTemplates: Boolean = true,
+    ): List<IdentifierOccurrence> {
         val out = ArrayList<IdentifierOccurrence>()
-        tokenize(source, mode) { name, line, column ->
+        tokenize(source, mode, recognizeStringTemplates) { name, line, column ->
             out.add(IdentifierOccurrence(name, line, column))
         }
         return out
     }
 
     /** Emits each occurrence to [sink] without materializing the list. */
-    fun tokenize(source: String, mode: TokenMode, sink: (name: String, line: Int, column: Int) -> Unit) {
-        tokenizeSpans(source, mode) { start, end, line, column ->
+    fun tokenize(
+        source: String,
+        mode: TokenMode,
+        recognizeStringTemplates: Boolean = true,
+        sink: (name: String, line: Int, column: Int) -> Unit,
+    ) {
+        tokenizeSpans(source, mode, recognizeStringTemplates) { start, end, line, column ->
             sink(source.substring(start, end), line, column)
         }
     }
@@ -29,13 +38,20 @@ object IdentifierLexer {
     internal fun tokenizeSpans(
         source: String,
         mode: TokenMode,
+        recognizeStringTemplates: Boolean = true,
         sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
     ) {
         when (mode) {
             TokenMode.ALL -> tokenizeAll(source, sink)
-            TokenMode.IDENTS -> tokenizeIdents(source, sink)
+            TokenMode.IDENTS -> tokenizeIdents(source, recognizeStringTemplates, sink)
         }
     }
+
+    internal fun usesKotlinStringTemplates(path: String): Boolean =
+        when (path.substringAfterLast('.', missingDelimiterValue = "").lowercase()) {
+            "kt", "kts" -> true
+            else -> false
+        }
 
     private fun tokenizeAll(
         source: String,
@@ -73,9 +89,10 @@ object IdentifierLexer {
 
     private fun tokenizeIdents(
         source: String,
+        recognizeStringTemplates: Boolean,
         sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
     ) {
-        IdentsScanner(source, sink).scan()
+        IdentsScanner(source, recognizeStringTemplates, sink).scan()
     }
 
     /**
@@ -85,6 +102,7 @@ object IdentifierLexer {
      */
     private class IdentsScanner(
         private val source: String,
+        private val recognizeStringTemplates: Boolean,
         private val sink: (start: Int, end: Int, line: Int, column: Int) -> Unit,
     ) {
         private var line = 1
@@ -146,7 +164,7 @@ object IdentifierLexer {
                         i += 1
                         return
                     }
-                    ch == '$' -> scanTemplate()
+                    ch == '$' && recognizeStringTemplates -> scanTemplate()
                     else -> i += 1
                 }
             }

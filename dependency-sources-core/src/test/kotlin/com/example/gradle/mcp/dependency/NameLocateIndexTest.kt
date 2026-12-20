@@ -426,6 +426,27 @@ class IdentifierLexerTest {
         occurrences.first { it.name == "After" }.line shouldBe 5
     }
 
+
+    @Test
+    fun `java string literals do not enable template parsing`() {
+        val source = "class Java {\n  String s = \"\${\";\n  void After() {}\n}\n"
+
+        val idents = IdentifierLexer.tokenize(
+            source,
+            TokenMode.IDENTS,
+            recognizeStringTemplates = false,
+        ).map { it.name }
+
+        idents shouldContainExactly listOf("class", "Java", "String", "s", "void", "After")
+    }
+
+    @Test
+    fun `string template parsing is enabled only for kotlin source paths`() {
+        IdentifierLexer.usesKotlinStringTemplates("Example.java") shouldBe false
+        IdentifierLexer.usesKotlinStringTemplates("Example.kt") shouldBe true
+        IdentifierLexer.usesKotlinStringTemplates("script.kts") shouldBe true
+    }
+
     @Test
     fun `span tokens match string token positions`() {
         val triple = "\"\"\""
