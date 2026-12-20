@@ -21,8 +21,10 @@ object IndexFormat {
      *     them must rebuild so capped content is consistent.
      * v7: directory corpus extraction no longer follows symlinks and applies the member
      *     uncompressed cap; indexes built from escaped or uncapped trees must rebuild.
+     * v8: identifier tokenization includes Kotlin string-template expressions; indexes
+     *     built with template identifiers omitted must rebuild.
      */
-    const val VERSION: Int = 7
+    const val VERSION: Int = 8
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 

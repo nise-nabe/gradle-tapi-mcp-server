@@ -373,6 +373,60 @@ class IdentifierLexerTest {
     }
 
     @Test
+    fun `idents indexes simple and long string template expressions`() {
+        val source = "val s = \"prefix \$foo suffix \${bar.baz()}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "foo", "bar", "baz")
+    }
+
+    @Test
+    fun `idents excludes escaped dollar templates in quoted strings`() {
+        val source = "val s = \"\\\$foo\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s")
+    }
+
+    @Test
+    fun `idents indexes nested template expressions but not nested string literal content`() {
+        val source = "val s = \"\${foo(\"notCode\") + bar}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "foo", "bar")
+    }
+
+    @Test
+    fun `idents keeps scanning template expressions across nested braces`() {
+        val source = "val s = \"\${listOf(1).map { it + foo }.sum()}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "listOf", "map", "it", "foo", "sum")
+    }
+
+    @Test
+    fun `idents indexes raw string templates with source positions`() {
+        val triple = "\"\"\""
+        val source =
+            "val s = ${triple}line one\n" +
+                "raw \$foo\n" +
+                "long \${bar.baz()}\n" +
+                "end${triple}\n" +
+                "val After = 1\n"
+
+        val occurrences = IdentifierLexer.tokenize(source, TokenMode.IDENTS)
+
+        occurrences.map { it.name } shouldContainExactly listOf("val", "s", "foo", "bar", "baz", "val", "After")
+        occurrences.first { it.name == "foo" }.line shouldBe 2
+        occurrences.first { it.name == "bar" }.line shouldBe 3
+        occurrences.first { it.name == "After" }.line shouldBe 5
+    }
+
+    @Test
     fun `span tokens match string token positions`() {
         val triple = "\"\"\""
         val source =
@@ -380,6 +434,7 @@ class IdentifierLexerTest {
                 "class Bar {\n" +
                 "  val msg = ${triple}hidden text${triple}\n" +
                 "  fun `strange name`() {}\n" +
+                "  val templated = \"\${foo.bar()} \$baz\"\n" +
                 "}\n"
         for (mode in TokenMode.entries) {
             val strings = IdentifierLexer.tokenize(source, mode)
