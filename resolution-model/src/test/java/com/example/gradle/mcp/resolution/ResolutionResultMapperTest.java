@@ -110,12 +110,70 @@ class ResolutionResultMapperTest {
                 resolution(root, dependencies, components), 2, 1
         );
 
-        assertEquals(2, result.getDependencies().size());
+        // With one component slot, no resolved edge can keep both endpoints
+        // inside components, so closed truncation drops every resolved edge.
+        assertEquals(0, result.getDependencies().size());
         assertTrue(result.isDependenciesTruncated());
         assertEquals(3, result.getTotalDependencyCount());
         assertEquals(1, result.getComponents().size());
         assertTrue(result.isComponentsTruncated());
         assertEquals(4, result.getTotalComponentCount());
+    }
+
+    @Test
+    void truncatedGraphKeepsEdgeEndpointsInsideReturnedComponents() {
+        ResolvedComponentResult root = component(moduleId("g:root:1", "g", "root", "1"));
+        ResolvedComponentResult a = component(moduleId("g:a:1", "g", "a", "1"));
+        ResolvedComponentResult b = component(moduleId("g:b:1", "g", "b", "1"));
+        ResolvedComponentResult c = component(moduleId("g:c:1", "g", "c", "1"));
+        Set<DependencyResult> dependencies = new LinkedHashSet<>(List.of(
+                edge(root, selector("g", "a", "1"), a),
+                edge(root, selector("g", "b", "1"), b),
+                edge(a, selector("g", "c", "1"), c)
+        ));
+        Set<ResolvedComponentResult> components = new LinkedHashSet<>(List.of(root, a, b, c));
+
+        McpDependencyResolution result = ResolutionResultMapper.map(
+                ":app", "runtimeClasspath", null,
+                resolution(root, dependencies, components), 500, 2
+        );
+
+        assertEquals(
+                List.of("g:root:1", "g:a:1"),
+                result.getComponents().stream()
+                        .map(component -> component.getId().getDisplayName())
+                        .toList()
+        );
+        // Only root -> a keeps both endpoints inside the two returned components.
+        assertEquals(1, result.getDependencies().size());
+        McpResolvedDependencyEdge edge = result.getDependencies().get(0);
+        assertEquals("g:root:1", edge.getFrom().getDisplayName());
+        assertEquals("g:a:1", edge.getSelected().getDisplayName());
+        assertTrue(result.isDependenciesTruncated());
+    }
+
+    @Test
+    void truncatedGraphKeepsUnresolvedEdgeWhoseOnlyEndpointIsReturned() {
+        ResolvedComponentResult root = component(moduleId("g:root:1", "g", "root", "1"));
+        DependencyResult missing = stub(UnresolvedDependencyResult.class, Map.of(
+                "getFrom", root,
+                "getRequested", selector("o", "missing", "1")
+        ));
+        ResolvedComponentResult unrelated = component(moduleId("o:x:1", "o", "x", "1"));
+        Set<DependencyResult> dependencies = new LinkedHashSet<>(List.of(missing));
+        Set<ResolvedComponentResult> components = new LinkedHashSet<>(List.of(unrelated, root));
+
+        McpDependencyResolution result = ResolutionResultMapper.map(
+                ":app", "runtimeClasspath", null,
+                resolution(root, dependencies, components), 500, 1
+        );
+
+        // The endpoint of the returned edge wins the single component slot.
+        assertEquals(1, result.getComponents().size());
+        assertEquals("g:root:1", result.getComponents().get(0).getId().getDisplayName());
+        assertEquals(1, result.getDependencies().size());
+        assertFalse(result.getDependencies().get(0).isResolved());
+        assertFalse(result.isDependenciesTruncated());
     }
 
     @Test

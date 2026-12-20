@@ -63,7 +63,7 @@ public final class ResolutionResultMapper {
             }
         }
 
-        List<McpResolvedComponent> components = new ArrayList<>();
+        List<ResolvedComponentResult> candidates = new ArrayList<>();
         int totalComponents = 0;
         for (ResolvedComponentResult component : resolutionResult.getAllComponents()) {
             if (includedComponentKeys != null
@@ -71,10 +71,60 @@ public final class ResolutionResultMapper {
                 continue;
             }
             totalComponents++;
-            if (components.size() < componentLimit) {
-                components.add(toComponent(component));
+            candidates.add(component);
+        }
+
+        List<McpResolvedComponent> components = new ArrayList<>();
+        if (candidates.size() <= componentLimit) {
+            for (ResolvedComponentResult candidate : candidates) {
+                components.add(toComponent(candidate));
+            }
+        } else {
+            // When the component cap truncates the graph, endpoints of the
+            // returned edges are prioritized in encounter order so the cap is
+            // spent on the subgraph the response actually describes; remaining
+            // slots keep the original component order.
+            Set<String> endpointKeys = new LinkedHashSet<>();
+            for (McpResolvedDependencyEdge edge : edges) {
+                if (edge.getFrom() != null) {
+                    endpointKeys.add(componentKey(edge.getFrom()));
+                }
+                if (edge.getSelected() != null) {
+                    endpointKeys.add(componentKey(edge.getSelected()));
+                }
+            }
+            List<ResolvedComponentResult> endpoints = new ArrayList<>();
+            List<ResolvedComponentResult> rest = new ArrayList<>();
+            for (ResolvedComponentResult candidate : candidates) {
+                if (endpointKeys.contains(componentKey(candidate.getId()))) {
+                    endpoints.add(candidate);
+                } else {
+                    rest.add(candidate);
+                }
+            }
+            endpoints.addAll(rest);
+            for (ResolvedComponentResult candidate : endpoints.subList(0, componentLimit)) {
+                components.add(toComponent(candidate));
             }
         }
+
+        // Closed truncation: a truncated response must not contain an edge
+        // whose endpoints are missing from components.
+        Set<String> returnedComponentKeys = new LinkedHashSet<>();
+        for (McpResolvedComponent component : components) {
+            returnedComponentKeys.add(componentKey(component.getId()));
+        }
+        List<McpResolvedDependencyEdge> closedEdges = new ArrayList<>();
+        for (McpResolvedDependencyEdge edge : edges) {
+            boolean fromIncluded = edge.getFrom() == null
+                    || returnedComponentKeys.contains(componentKey(edge.getFrom()));
+            boolean selectedIncluded = edge.getSelected() == null
+                    || returnedComponentKeys.contains(componentKey(edge.getSelected()));
+            if (fromIncluded && selectedIncluded) {
+                closedEdges.add(edge);
+            }
+        }
+        boolean dependenciesTruncated = totalDependencies > depLimit || closedEdges.size() < edges.size();
 
         ResolvedComponentResult root = resolutionResult.getRoot();
         return new DefaultMcpDependencyResolution(
@@ -83,9 +133,9 @@ public final class ResolutionResultMapper {
                 filter,
                 toIdentity(root.getId()),
                 components,
-                edges,
+                closedEdges,
                 totalComponents > componentLimit,
-                totalDependencies > depLimit,
+                dependenciesTruncated,
                 totalComponents,
                 totalDependencies
         );
