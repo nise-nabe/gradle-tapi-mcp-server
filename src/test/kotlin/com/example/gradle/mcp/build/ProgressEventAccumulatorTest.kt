@@ -80,6 +80,61 @@ class ProgressEventAccumulatorTest {
     }
 
     @Test
+    fun `disk reconstruction keeps unmatched starts running while the build is running`() {
+        val events = listOf(
+            DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:01:00Z", ProgressEventTypes.TASK_START, ":app:compileKotlin"),
+        )
+
+        val snapshot = DiskBuildProgress.snapshotFromEvents(
+            events = events,
+            status = BuildProgressTracker.STATUS_RUNNING,
+            currentOperation = "Gradle tasks: build",
+        )
+
+        snapshot.runningTasks shouldBe listOf(":app:compileKotlin")
+        snapshot.runningTaskCount shouldBe 1
+        snapshot.completedTasks shouldBe listOf(":app:compileJava")
+    }
+
+    @Test
+    fun `disk reconstruction clears unmatched starts when the build is terminal`() {
+        val events = listOf(
+            DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:00:30Z", ProgressEventTypes.TASK_SUCCESS, ":app:compileJava"),
+            DiskBuildEvent("2026-06-14T10:01:00Z", ProgressEventTypes.TASK_START, ":app:compileKotlin"),
+            DiskBuildEvent(
+                "2026-06-14T10:01:10Z",
+                ProgressEventTypes.TEST_START,
+                "com.example.FooTest.bar()",
+                testDetails = TestProgressDetailsSnapshot(
+                    className = "com.example.FooTest",
+                    methodName = "bar()",
+                    taskPath = ":app:test",
+                ),
+            ),
+        )
+
+        for (status in listOf(
+            BuildProgressTracker.STATUS_SUCCEEDED,
+            BuildProgressTracker.STATUS_FAILED,
+            BuildProgressTracker.STATUS_CANCELLED,
+        )) {
+            val snapshot = DiskBuildProgress.snapshotFromEvents(
+                events = events,
+                status = status,
+                currentOperation = "Gradle tasks: build",
+            )
+
+            snapshot.status shouldBe status
+            snapshot.runningTasks shouldBe emptyList()
+            snapshot.runningTaskCount shouldBe 0
+            snapshot.completedTasks shouldBe listOf(":app:compileJava")
+        }
+    }
+
+    @Test
     fun `test failures are tracked separately from Gradle task failures`() {
         val events = listOf(
             DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TEST_FAIL, "Test com.example.FooTest.bar failed",
