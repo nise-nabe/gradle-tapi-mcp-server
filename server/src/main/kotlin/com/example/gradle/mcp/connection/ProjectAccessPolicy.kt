@@ -52,6 +52,11 @@ class ProjectAccessPolicy private constructor(
      * build outside the boundary.
      */
     private fun nearestGradleSettingsRoot(directory: Path): Path? {
+        // Gradle treats a directory named buildSrc as its own build root and
+        // deliberately does not continue settings discovery into the parent.
+        if (directory.fileName?.toString() == "buildSrc") {
+            return directory
+        }
         var current = directory
         while (true) {
             if (SETTINGS_FILE_NAMES.any { Files.isRegularFile(current.resolve(it)) }) {

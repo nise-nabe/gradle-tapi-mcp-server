@@ -71,6 +71,32 @@ class ProjectAccessPolicyTest {
         policy.requireAllowed(child) shouldBe child
     }
 
+
+    @Test
+    fun `allows buildSrc as its own effective Gradle build root`(@TempDir tempDir: File) {
+        val parentBuild = File(tempDir, "parent-build").also { it.mkdirs() }
+        File(parentBuild, "settings.gradle.kts").writeText("rootProject.name = \"parent\"\n")
+        val buildSrc = File(parentBuild, "buildSrc").also { it.mkdirs() }
+        val policy = ProjectAccessPolicy.fromDirectories(listOf(buildSrc))
+
+        policy.requireAllowed(buildSrc) shouldBe buildSrc
+    }
+
+    @Test
+    fun `rejects a child below buildSrc when the parent build root is outside the allowlist`(@TempDir tempDir: File) {
+        val parentBuild = File(tempDir, "parent-build").also { it.mkdirs() }
+        File(parentBuild, "settings.gradle.kts").writeText("rootProject.name = \"parent\"\n")
+        val buildSrc = File(parentBuild, "buildSrc").also { it.mkdirs() }
+        val child = File(buildSrc, "src").also { it.mkdirs() }
+        val policy = ProjectAccessPolicy.fromDirectories(listOf(buildSrc))
+
+        val error = shouldThrow<McpException> {
+            policy.requireAllowed(child)
+        }
+
+        error.message shouldContain "Gradle build outside the server's allowed project roots"
+    }
+
     @Test
     fun `unrestricted policy accepts any project`(@TempDir project: File) {
         ProjectAccessPolicy.UNRESTRICTED.isAllowed(project).shouldBeTrue()
