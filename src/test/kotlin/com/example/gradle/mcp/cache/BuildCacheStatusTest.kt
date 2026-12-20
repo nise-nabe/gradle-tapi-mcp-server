@@ -323,4 +323,61 @@ class BuildCacheStatusTest {
 
         capture.snapshotProperties()["org.gradle.caching"] shouldBe "tru\uFFFD"
     }
+    @Test
+    fun `redactUserInfo redacts sensitive query parameter values`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/cache?X-Amz-Signature=abc123&X-Amz-Algorithm=AWS4-HMAC-SHA256",
+        ) shouldBe "https://cache.example.com/cache?X-Amz-Signature=***&X-Amz-Algorithm=AWS4-HMAC-SHA256"
+
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/cache?token=secret123&path=ok",
+        ) shouldBe "https://cache.example.com/cache?token=***&path=ok"
+    }
+
+    @Test
+    fun `redactUserInfo strips userInfo and redacts query together`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://user:pass@cache.example.com/cache?key=cred",
+        ) shouldBe "https://cache.example.com/cache?key=***"
+    }
+
+    @Test
+    fun `redactUserInfo redacts percent-encoded credential parameter names`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/cache?%74oken=abc123",
+        ) shouldBe "https://cache.example.com/cache?%74oken=***"
+    }
+
+    @Test
+    fun `redactUserInfo does not treat an at sign in a query value as userInfo`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com?x=a@b&token=abc",
+        ) shouldBe "https://cache.example.com?x=a@b&token=***"
+    }
+
+    @Test
+    fun `redactUserInfo strips userInfo with a raw space in the password`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://user:pa ss@cache.example.com/cache",
+        ) shouldBe "https://cache.example.com/cache"
+    }
+
+    @Test
+    fun `redactUserInfo preserves escaped separators and unicode hostnames byte for byte`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/store%2Fteam?token=abc",
+        ) shouldBe "https://cache.example.com/store%2Fteam?token=***"
+
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://キャッシュ.example.com/cache?token=abc",
+        ) shouldBe "https://キャッシュ.example.com/cache?token=***"
+    }
+
+    @Test
+    fun `redactUserInfo keeps urls without sensitive query parameters intact`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/cache?region=eu&path=store",
+        ) shouldBe "https://cache.example.com/cache?region=eu&path=store"
+    }
 }
+
