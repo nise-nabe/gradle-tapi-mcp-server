@@ -69,6 +69,12 @@ internal object ProblemsSerializer {
                 }
             }
         }
+        val filtered = dropCompilerMessagesCoveredByReport(target)
+        if (filtered.size != target.size) {
+            target.clear()
+            target.addAll(filtered)
+            changed = true
+        }
         return changed
     }
 
@@ -79,6 +85,75 @@ internal object ProblemsSerializer {
         initial.toMutableList().also { merged ->
             mergeDistinct(merged, additions)
         }
+
+    /**
+     * The init-script recorder snapshots raw compiler output lines as
+     * `Compilation error` problems, and the HTML problems report can carry the
+     * same compiler error as a richer diagnostic (label, file and line). When
+     * a report diagnostic already contains the compiler line's message text,
+     * drop the bare compiler-message snapshot so agents see one problem per
+     * compiler error.
+     */
+    fun dropCompilerMessagesCoveredByReport(
+        problems: List<BuildProblemSnapshot>,
+    ): List<BuildProblemSnapshot> {
+        val reportProblems = problems.filter { it.label != COMPILER_MESSAGE_LABEL }
+        if (reportProblems.isEmpty()) {
+            return problems
+        }
+        return problems.filterNot { problem ->
+            problem.label == COMPILER_MESSAGE_LABEL &&
+                reportProblems.any { report -> reportCoversCompilerMessage(report, problem) }
+        }
+    }
+
+    const val COMPILER_MESSAGE_LABEL = "Compilation error"
+    private const val MIN_COMPILER_MESSAGE_CORE_CHARS = 8
+
+    private val kotlinCompilerLinePrefix = Regex("""^e:\s+(\S+?):(\d+):\d+\s+(.+)$""")
+
+    internal fun reportCoversCompilerMessage(
+        report: BuildProblemSnapshot,
+        compilerMessage: BuildProblemSnapshot,
+    ): Boolean {
+        val text = compilerMessage.details ?: compilerMessage.contextualLabel ?: return false
+        val lineMatch = kotlinCompilerLinePrefix.find(text.trim())
+        val core = lineMatch?.groupValues?.get(3) ?: text.trim()
+        if (core.length < MIN_COMPILER_MESSAGE_CORE_CHARS) {
+            return false
+        }
+        val textCovered = report.details?.contains(core) == true ||
+            report.contextualLabel?.contains(core) == true ||
+            report.label.contains(core)
+        if (!textCovered) {
+            return false
+        }
+        // Two files can produce the same error text while the report covers
+        // only one of them; when both sides carry a file location, require
+        // the locations to agree so the uncovered file's error survives.
+        if (lineMatch == null || report.originLocations.isEmpty()) {
+            return true
+        }
+        val compilerPath = normalizeCompilerPath(lineMatch.groupValues[1])
+        val compilerLine = lineMatch.groupValues[2].toIntOrNull()
+        return report.originLocations.any { location ->
+            location.line == compilerLine &&
+                sameFilePath(normalizeCompilerPath(location.path.orEmpty()), compilerPath)
+        }
+    }
+
+    private fun normalizeCompilerPath(path: String): String =
+        path.removePrefix("file://").trimEnd('/')
+
+    // Same-named files in different directories must stay distinct, so a bare
+    // file-name comparison is not enough; accept exact equality or a path
+    // boundary suffix in either direction (one side may be relative).
+    private fun sameFilePath(first: String, second: String): Boolean {
+        if (first.isEmpty() || second.isEmpty()) {
+            return false
+        }
+        return first == second || first.endsWith("/$second") || second.endsWith("/$first")
+    }
 
     fun toResponseMaps(problems: List<BuildProblemSnapshot>): List<Map<String, Any?>> =
         problems.map { problem ->
