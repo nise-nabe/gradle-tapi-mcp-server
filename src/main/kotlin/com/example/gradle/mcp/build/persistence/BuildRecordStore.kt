@@ -342,7 +342,17 @@ class BuildRecordStore(
         if (recovered.isEmpty()) {
             return artifacts
         }
-        val updated = mergeRecoveredProblemsIntoFailures(artifacts.recordDir, recovered)
+        val updated = try {
+            mergeRecoveredProblemsIntoFailures(artifacts.recordDir, recovered)
+        } catch (exception: Exception) {
+            // Persistence is best-effort on a read path: a failed write must
+            // not break the status read, and skipping the recovery marker
+            // leaves the retry for the next read.
+            System.err.println(
+                "Failed to persist recovered problems for ${artifacts.recordDir.name}: ${exception.message}",
+            )
+            return artifacts
+        }
         GradleProblemsReportReader.markReportRecovered(artifacts.recordDir)
         return artifacts.copy(gradleFailures = updated)
     }
@@ -693,8 +703,11 @@ class BuildRecordStore(
             Files.writeString(temp, content, StandardCharsets.UTF_8)
             moveIntoPlace(temp, targetPath)
         } catch (exception: Exception) {
+            // Non-atomic moves are already handled inside moveIntoPlace; any
+            // failure reaching here (permissions, disk full) must surface
+            // instead of degrading to a non-atomic direct write.
             Files.deleteIfExists(temp)
-            Files.writeString(targetPath, content, StandardCharsets.UTF_8)
+            throw exception
         }
     }
 
