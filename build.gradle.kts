@@ -60,6 +60,18 @@ testing {
     }
 }
 
+configurations.named("runtimeClasspath") {
+    // ktor-server-core pulls both in transitively, but this server uses
+    // neither: kotlinx.serialization generates serializers at compile time
+    // (no kotlin-reflect), and the engine is configured in code rather than
+    // through HOCON files (no typesafe config). Together they are ~20% of
+    // the fat jar. The launcher smoke tests exercise the fat jar over stdio
+    // and streamable HTTP, including a real tool call, so a wrong exclusion
+    // fails the build.
+    exclude(group = "org.jetbrains.kotlin", module = "kotlin-reflect")
+    exclude(group = "com.typesafe", module = "config")
+}
+
 tasks.jar {
     manifest {
         attributes(

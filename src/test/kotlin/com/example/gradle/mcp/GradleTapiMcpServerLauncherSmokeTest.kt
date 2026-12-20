@@ -147,6 +147,47 @@ class GradleTapiMcpServerLauncherSmokeTest {
     }
 
     @Test
+    fun `streamable http serves a real tool call within an initialized session`() {
+        // Exercises the tool-invocation path (argument parsing, kotlinx
+        // serialization of the result) rather than only the initialize and
+        // tools/list handshake. The fat jar excludes kotlin-reflect and
+        // typesafe config; if a class the server actually needs at runtime
+        // were missing, this call would fail with NoClassDefFoundError.
+        val jar = projectJar()
+        val port = freePort()
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--transport=streamable-http",
+            "--host=127.0.0.1",
+            "--port=$port",
+        )
+            .directory(projectRoot())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+
+        try {
+            val client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(2))
+                .build()
+            val initialize = postInitializeWithRetry(process, port)
+            initialize.statusCode() shouldBe 200
+            val sessionId = initialize.headers().firstValue("mcp-session-id").orElseThrow()
+
+            val initialized = postJson(client, port, sessionId,
+                """{"jsonrpc":"2.0","method":"notifications/initialized"}""")
+            initialized.statusCode() shouldBe 202
+
+            val toolCall = postJson(client, port, sessionId,
+                """{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"gradle_connection_status","arguments":{}}}""")
+            toolCall.statusCode() shouldBe 200
+            toolCall.body() shouldContain "\\\"connections\\\""
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
     fun `streamable http rejects session-less non-initialize posts with 400`() {
         val jar = projectJar()
         val port = freePort()
