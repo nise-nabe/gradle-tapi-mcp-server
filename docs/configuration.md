@@ -65,11 +65,14 @@ its own **project context**:
   `initialize` request to bind a project before the first `gradle_connect`.
 - A session only sees the projects it knows (its workspace plus projects it connected):
   `gradle_connection_status` lists only them, and `gradle_list_builds`, `gradle_get_build_status`,
-  and `gradle_cancel_build` cannot reach other sessions' projects.
+  and `gradle_cancel_build` are scoped to them. This prevents accidental cross-project routing;
+  it is not an authorization boundary. A client can make another project session-known with
+  `gradle_connect`, so separate HTTP sessions are not isolated tenants.
 - `gradle_disconnect` without arguments releases the session default project only; pass
-  `all: true` to close every connection on the server. A pooled connection is closed once its
-  last session releases it — disconnecting a project shared with another session leaves it
-  running (`retainedByOtherSessions: true`).
+  `all: true` to close every connection on the server, including connections used by other
+  sessions. This is a server-wide administrative operation, not per-session cleanup. A pooled
+  connection is closed once its last session releases it — disconnecting a project shared with
+  another session leaves it running (`retainedByOtherSessions: true`).
 - When a session connects to a project already pooled with different `gradleUserHome` /
   `gradleVersion` / `gradleInstallation`, the existing connection is reused and the response
   reports `reusedExistingConnection: true` with a warning.
