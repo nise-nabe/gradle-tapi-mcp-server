@@ -36,6 +36,7 @@ fun Server.registerTool(
         return
     }
     registeredMcpToolNames.add(name)
+    val server = this
     addTool(
         name = name,
         description = description,
@@ -48,6 +49,7 @@ fun Server.registerTool(
                 scope = scope,
                 connection = this,
                 progressToken = resolveProgressToken(request.meta?.progressToken, args),
+                logLevelAccepted = { level -> SessionLogLevelStore.accepts(server, level) },
             )
             withContext(Dispatchers.IO) {
                 handler(args, notifier)

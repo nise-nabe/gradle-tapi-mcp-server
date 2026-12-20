@@ -25,6 +25,7 @@ internal class ClientConnectionBuildNotifier(
     private val scope: CoroutineScope,
     private val connection: ClientConnection,
     private val progressToken: ProgressToken,
+    private val logLevelAccepted: (LoggingLevel) -> Boolean = { true },
 ) : McpBuildNotifier {
     private val orderedDispatcher = Dispatchers.Default.limitedParallelism(1)
 
@@ -60,6 +61,9 @@ internal class ClientConnectionBuildNotifier(
     }
 
     override fun notifyLog(message: String, level: LoggingLevel) {
+        if (!logLevelAccepted(level)) {
+            return
+        }
         val acquired =
             try {
                 inFlight.tryAcquire(LOG_BACKPRESSURE_TIMEOUT_MS, TimeUnit.MILLISECONDS)
@@ -72,16 +76,20 @@ internal class ClientConnectionBuildNotifier(
         }
         scope.launch(orderedDispatcher) {
             try {
-                runCatching {
-                    connection.sendLoggingMessage(
-                        LoggingMessageNotification(
-                            LoggingMessageNotificationParams(
-                                level = level,
-                                logger = "gradle-build",
-                                data = buildJsonObject { put("message", message) },
+                // Re-check at send time: a logging/setLevel that arrives while
+                // this notification is queued must apply to it as well.
+                if (logLevelAccepted(level)) {
+                    runCatching {
+                        connection.sendLoggingMessage(
+                            LoggingMessageNotification(
+                                LoggingMessageNotificationParams(
+                                    level = level,
+                                    logger = "gradle-build",
+                                    data = buildJsonObject { put("message", message) },
+                                ),
                             ),
-                        ),
-                    )
+                        )
+                    }
                 }
             } finally {
                 inFlight.release()
@@ -99,11 +107,12 @@ internal fun buildProgressNotifier(
     scope: CoroutineScope,
     connection: ClientConnection,
     progressToken: ProgressToken?,
+    logLevelAccepted: (LoggingLevel) -> Boolean = { true },
 ): McpBuildNotifier? {
     if (progressToken == null) {
         return null
     }
-    return ClientConnectionBuildNotifier(scope, connection, progressToken)
+    return ClientConnectionBuildNotifier(scope, connection, progressToken, logLevelAccepted)
 }
 
 internal fun resolveProgressToken(

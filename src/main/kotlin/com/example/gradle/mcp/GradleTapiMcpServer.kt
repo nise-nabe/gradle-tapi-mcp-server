@@ -12,6 +12,7 @@ import com.example.gradle.mcp.dependency.registerDependencySourceTools
 import com.example.gradle.mcp.model.registerModelTools
 import com.example.gradle.mcp.model.resolution.registerDependencyResolutionTools
 import com.example.gradle.mcp.protocol.QueryStrippingPathSegmentMatcher
+import com.example.gradle.mcp.protocol.SessionLogLevelStore
 import com.example.gradle.mcp.protocol.ToolSelection
 import com.example.gradle.mcp.protocol.registerGradleTapiResources
 import com.example.gradle.mcp.protocol.registerSelectedTools
@@ -26,8 +27,11 @@ import io.modelcontextprotocol.kotlin.sdk.server.Server
 import io.modelcontextprotocol.kotlin.sdk.server.ServerOptions
 import io.modelcontextprotocol.kotlin.sdk.server.ServerSession
 import io.modelcontextprotocol.kotlin.sdk.server.StdioServerTransport
+import io.modelcontextprotocol.kotlin.sdk.types.EmptyResult
 import io.modelcontextprotocol.kotlin.sdk.types.Implementation
+import io.modelcontextprotocol.kotlin.sdk.types.Method
 import io.modelcontextprotocol.kotlin.sdk.types.ServerCapabilities
+import io.modelcontextprotocol.kotlin.sdk.types.SetLevelRequest
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,6 +182,7 @@ internal fun createGradleTapiServer(
     val releasedHolders = AtomicBoolean(false)
     fun releaseSessionHolders() {
         if (releasedHolders.compareAndSet(false, true)) {
+            SessionLogLevelStore.clear(server)
             runtime.connectionManager.releaseSession(
                 session,
                 preparePhysicalClose = { projectDirectory ->
@@ -196,6 +201,14 @@ internal fun createGradleTapiServer(
                 .also { hookedSessions.addAll(it) }
         }
         newSessions.forEach { serverSession ->
+            // kotlin-sdk 0.16.0 implements no logging/setLevel handler, so
+            // register one per session: the threshold is stored per server
+            // (= per session here) and log notifications below it are dropped
+            // in ClientConnectionBuildNotifier.
+            serverSession.setRequestHandler<SetLevelRequest>(Method.Defined.LoggingSetLevel) { request, _ ->
+                SessionLogLevelStore.setMinLevel(server, request.level)
+                EmptyResult()
+            }
             serverSession.onClose {
                 if (server.sessions.isEmpty()) {
                     releaseSessionHolders()

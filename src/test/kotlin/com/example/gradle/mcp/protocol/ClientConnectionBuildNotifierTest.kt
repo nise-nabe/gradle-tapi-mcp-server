@@ -21,7 +21,60 @@ class ClientConnectionBuildNotifierTest {
         val scope: CoroutineScope,
     )
 
-    private fun notifierHarness(gate: CountDownLatch? = null): Harness {
+    @Test
+    fun `log notifications below the accepted level are dropped before queueing`() {
+        val harness = notifierHarness(logLevelAccepted = { it.ordinal >= LoggingLevel.Warning.ordinal })
+        try {
+            harness.notifier.notifyLog("info-line", LoggingLevel.Info)
+            harness.notifier.notifyLog("debug-line", LoggingLevel.Debug)
+            harness.notifier.notifyLog("warning-line", LoggingLevel.Warning)
+            harness.notifier.notifyLog("error-line", LoggingLevel.Error)
+            awaitCount(harness.received, 2)
+            Thread.sleep(200)
+            harness.received shouldBe listOf("log", "log")
+        } finally {
+            harness.scope.cancel()
+        }
+    }
+
+    @Test
+    fun `progress notifications are not filtered by the log level`() {
+        val harness = notifierHarness(logLevelAccepted = { false })
+        try {
+            harness.notifier.notifyProgress(0.0, 1.0, "start")
+            harness.notifier.notifyLog("dropped", LoggingLevel.Info)
+            awaitCount(harness.received, 1)
+            Thread.sleep(200)
+            harness.received shouldBe listOf("progress")
+        } finally {
+            harness.scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a level raised while a log is queued applies to that log`() {
+        val gate = CountDownLatch(1)
+        val accepted = java.util.concurrent.atomic.AtomicBoolean(true)
+        val harness = notifierHarness(gate = gate, logLevelAccepted = { accepted.get() })
+        try {
+            // Fill the single-threaded dispatcher behind the gate so the log
+            // is still pending when the level is raised.
+            harness.notifier.notifyProgress(0.0, 1.0, "busy")
+            harness.notifier.notifyLog("queued-info", LoggingLevel.Info)
+            accepted.set(false)
+            gate.countDown()
+            awaitCount(harness.received, 1)
+            Thread.sleep(200)
+            harness.received shouldBe listOf("progress")
+        } finally {
+            harness.scope.cancel()
+        }
+    }
+
+    private fun notifierHarness(
+        gate: CountDownLatch? = null,
+        logLevelAccepted: (LoggingLevel) -> Boolean = { true },
+    ): Harness {
         val received = Collections.synchronizedList(mutableListOf<String>())
         val connection = Proxy.newProxyInstance(
             ClientConnection::class.java.classLoader,
@@ -44,7 +97,7 @@ class ClientConnectionBuildNotifierTest {
         } as ClientConnection
         val scope = CoroutineScope(SupervisorJob())
         return Harness(
-            ClientConnectionBuildNotifier(scope, connection, ProgressToken("tok")),
+            ClientConnectionBuildNotifier(scope, connection, ProgressToken("tok"), logLevelAccepted),
             received,
             scope,
         )
