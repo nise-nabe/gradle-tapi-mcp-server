@@ -342,6 +342,17 @@ class BuildCacheStatusTest {
     }
 
     @Test
+    fun `redactUserInfo preserves escaped separators and unicode hostnames byte for byte`() {
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://cache.example.com/store%2Fteam?token=abc",
+        ) shouldBe "https://cache.example.com/store%2Fteam?token=***"
+
+        BuildCacheUrlRedactor.redactUserInfo(
+            "https://キャッシュ.example.com/cache?token=abc",
+        ) shouldBe "https://キャッシュ.example.com/cache?token=***"
+    }
+
+    @Test
     fun `redactUserInfo keeps urls without sensitive query parameters intact`() {
         BuildCacheUrlRedactor.redactUserInfo(
             "https://cache.example.com/cache?region=eu&path=store",

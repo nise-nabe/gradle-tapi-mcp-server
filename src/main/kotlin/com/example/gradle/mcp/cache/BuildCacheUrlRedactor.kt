@@ -21,25 +21,29 @@ internal object BuildCacheUrlRedactor {
     private val SENSITIVE_QUERY_KEY_PATTERN =
         Regex("""(?i)(password|credentials?|token|secret|api[_-]?key|signature|sig|key)""")
 
+    private val userInfoPrefix = Regex("""^([a-zA-Z][a-zA-Z0-9+.-]*://)[^/@\s]+@""")
+
     fun redactUserInfo(url: String): String {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) {
             return trimmed
         }
-        return try {
-            val uri = java.net.URI(trimmed)
-            val redactedQuery = redactQuery(uri.query)
-            if (uri.userInfo.isNullOrEmpty() && redactedQuery == uri.query) {
-                trimmed
-            } else {
-                java.net.URI(uri.scheme, null, uri.host, uri.port, uri.path, redactedQuery, uri.fragment).toString()
+        // Textual surgery instead of URI parsing: rebuilding from decoded
+        // components re-encodes escaped separators, and java.net.URI cannot
+        // expose internationalized hostnames at all, dropping them from the
+        // result. Everything outside userInfo and credential query values
+        // stays byte-for-byte identical.
+        var result = userInfoPrefix.replace(trimmed, "$1")
+        val queryStart = result.indexOf('?')
+        if (queryStart >= 0) {
+            val fragmentStart = result.indexOf('#', queryStart).takeIf { it >= 0 } ?: result.length
+            val query = result.substring(queryStart + 1, fragmentStart)
+            val redacted = redactQuery(query)
+            if (redacted != query) {
+                result = result.substring(0, queryStart + 1) + redacted + result.substring(fragmentStart)
             }
-        } catch (_: Exception) {
-            // Best effort for malformed URIs: strip userInfo and drop the
-            // query entirely rather than leaking presigned credentials.
-            trimmed.replace(Regex("""^(https?://)[^/@]+@"""), "$1")
-                .replace(Regex("""\?.*$"""), "")
         }
+        return result
     }
 
     /**
