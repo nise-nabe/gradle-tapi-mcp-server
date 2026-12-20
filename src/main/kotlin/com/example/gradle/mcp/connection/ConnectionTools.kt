@@ -92,13 +92,16 @@ internal fun disconnectProjects(
 
     val hadActiveBuild: Boolean
     var completeDisconnect: (() -> Unit)? = null
+    val detachedConnections = mutableListOf<org.gradle.tooling.ProjectConnection>()
     val disconnected = ProjectLifecycleLock.withLifecycleLock(projectDirectory) {
         if (disconnectEverything) {
             hadActiveBuild = runtime.buildExecutionManager.hasActiveBuild()
             runtime.buildExecutionManager.prepareDisconnect(null)
             completeDisconnect = { runtime.buildExecutionManager.completeDisconnect(null) }
             session?.onDisconnected(null)
-            runtime.connectionManager.disconnectAll()
+            val detached = runtime.connectionManager.detachAll()
+            detached.mapNotNullTo(detachedConnections) { it.connection }
+            detached.map { it.info }
         } else {
             val targetDirectory = checkNotNull(singleProjectDirectory) {
                 "single-project disconnect requires a resolved projectDirectory"
@@ -109,16 +112,21 @@ internal fun disconnectProjects(
                 runtime.buildExecutionManager.prepareDisconnect(targetDirectory)
                 completeDisconnect = { runtime.buildExecutionManager.completeDisconnect(targetDirectory) }
             }
-            val info = runtime.connectionManager.disconnect(targetDirectory, session)
+            val detachedInfo = runtime.connectionManager.detach(targetDirectory, session)
+            detachedInfo?.connection?.let { detachedConnections.add(it) }
             session?.onDisconnected(targetDirectory)
-            if (info == null) {
+            if (detachedInfo == null) {
                 emptyList()
             } else {
-                listOf(info)
+                listOf(detachedInfo.info)
             }
         }
     }
+    // Wait for the disconnected project's build workers before closing its
+    // connection: closing underneath a cancelled but in-flight Tooling API
+    // operation turns its cancellation into an error.
     completeDisconnect?.invoke()
+    detachedConnections.forEach { runtime.connectionManager.closeDetached(it) }
     runtime.buildExecutionManager.wakeQueuedBuilds(projectDirectory)
     return buildMap {
         if (disconnected.isEmpty()) {

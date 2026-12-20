@@ -47,6 +47,9 @@ data class BuildRecord(
         cancellationTokenSource.cancel()
     }
 
+    /** Counted down when the build worker running this record leaves [BuildRunner.runBuild]. */
+    val workerFinished: java.util.concurrent.CountDownLatch = java.util.concurrent.CountDownLatch(1)
+
     val cancellationRequested: Boolean
         get() = cancellationTokenSource.token().isCancellationRequested
 
