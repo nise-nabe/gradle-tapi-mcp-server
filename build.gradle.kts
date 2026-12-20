@@ -87,7 +87,10 @@ tasks.jar {
         )
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
+    val runtimeClasspath = configurations.named("runtimeClasspath")
+    from(runtimeClasspath.map { classpath ->
+        classpath.map { file -> if (file.isDirectory) file else zipTree(file) }
+    })
 }
 
 tasks.withType<Test>().configureEach {
