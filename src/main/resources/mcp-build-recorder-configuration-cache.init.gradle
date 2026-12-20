@@ -1332,7 +1332,12 @@ abstract class McpConfigurationCacheRecorderService
     }
 
     void recordXmlTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
-        if (McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
+        // Flaky outcomes must reach the snapshot even when the listener
+        // finished the test: the listener observes individual attempts and
+        // cannot know a failure was recovered by a retry, while the XML
+        // flakyFailure/flakyError elements are the final word. Success and
+        // failure keys dedupe against the listener's own records.
+        if (outcome.result != 'flaky' && McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
             outcome,
             listenerFinishedTestKeys,
             taskPath,
