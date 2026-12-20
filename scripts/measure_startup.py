@@ -29,7 +29,7 @@ INIT = {
 
 
 def resolve_jar() -> Path:
-    libs_dir = PROJECT_DIR / "build/libs"
+    libs_dir = PROJECT_DIR / "server/build/libs"
     jars = [
         path
         for path in libs_dir.glob("gradle-tapi-mcp-server-*.jar")
@@ -37,7 +37,7 @@ def resolve_jar() -> Path:
     ]
     if not jars:
         raise FileNotFoundError(
-            f"No fat jar found in {libs_dir}; run ./gradlew jar first"
+            f"No fat jar found in {libs_dir}; run ./gradlew :server:jar first"
         )
     return max(jars, key=lambda path: path.stat().st_mtime)
 

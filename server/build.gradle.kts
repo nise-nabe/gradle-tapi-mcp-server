@@ -70,6 +70,7 @@ configurations.named("runtimeClasspath") {
 }
 
 tasks.jar {
+    archiveBaseName.set("gradle-tapi-mcp-server")
     manifest {
         attributes(
             "Main-Class" to "com.example.gradle.mcp.GradleTapiMcpServerLauncher",

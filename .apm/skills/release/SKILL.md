@@ -25,7 +25,7 @@ git log "${LATEST_TAG}"..main --oneline   # 未リリースコミット
 
 Release 一覧は **cursor-github** `list_releases`（`owner`: `nise-nabe`, `repo`: `gradle-tapi-mcp-server`）で確認する。最新の非 prerelease は `get_latest_release`、タグは `list_tags`。cursor-github が使えないときだけ `gh release list --repo nise-nabe/gradle-tapi-mcp-server` にフォールバックする。
 
-`build.gradle.kts` の `version` が最新タグと一致していることを確認する。一致しない場合は未リリースの変更が `main` に積まれている。
+`server/build.gradle.kts` の `version` が最新タグと一致していることを確認する。一致しない場合は未リリースの変更が `main` に積まれている。
 
 ## バージョン方針（SemVer 0.x）
 
@@ -49,8 +49,8 @@ bump PR で `server-release.json` の **version だけ**先に上げない。Git
 
 | ファイル | 変更内容 |
 |---------|---------|
-| `build.gradle.kts` | `version = "X.Y.Z"`（JAR `Implementation-Version` / MCP `initialize` serverInfo に反映） |
-| `README.md` | JAR パス例 2 箇所（`build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`） |
+| `server/build.gradle.kts` | `version = "X.Y.Z"`（JAR `Implementation-Version` / MCP `initialize` serverInfo に反映） |
+| `README.md` | JAR パス例 2 箇所（`server/build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`） |
 | `docs/configuration.md` | `java -jar gradle-tapi-mcp-server-X.Y.Z.jar` 例 |
 | `.cursor-plugin/marketplace.json` | marketplace `metadata.version` と plugin `version` |
 | `.agents/plugins/marketplace.json` | plugin `version`（このカタログに `metadata.version` は無い） |
@@ -60,7 +60,7 @@ bump PR で `server-release.json` の **version だけ**先に上げない。Git
 | `plugins/gradle-tapi-mcp/.cursor-plugin/plugin.json` | plugin `version` |
 | `plugins/gradle-tapi-mcp/.codex-plugin/plugin.json` | plugin `version` |
 | `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json` | plugin `version` |
-| `AGENTS.md` | JAR パス例（`build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`） |
+| `AGENTS.md` | JAR パス例（`server/build/libs/gradle-tapi-mcp-server-X.Y.Z.jar`） |
 | `apm.lock.yaml` | plugin manifest 変更後に `apm install` で更新 |
 
 コミットメッセージ: `chore(release): bump version to X.Y.Z`
@@ -78,7 +78,7 @@ SHA-256 は **GitHub Release にアップロードする JAR** から取得す�
 
 ```bash
 VERSION=X.Y.Z
-JAR="build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
+JAR="server/build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
 sha256sum "${JAR}" | awk '{print $1}'
 ```
 
@@ -137,8 +137,8 @@ PR は **ManagePullRequest** で作成。`main` へマージする（`gh pr crea
 git checkout main
 git pull origin main
 VERSION=X.Y.Z
-./gradlew --no-daemon jar
-test -f "build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
+./gradlew --no-daemon :server:jar
+test -f "server/build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
 
 git tag "v${VERSION}"
 git push origin "v${VERSION}"
@@ -156,7 +156,7 @@ gh release create "v${VERSION}" \
   --repo nise-nabe/gradle-tapi-mcp-server \
   --title "${VERSION}" \
   --generate-notes \
-  "build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
+  "server/build/libs/gradle-tapi-mcp-server-${VERSION}.jar"
 ```
 
 Release 作成直後に SHA-256 を記録する（§ SHA PR 参照）。
@@ -203,10 +203,10 @@ timeout 5 env GRADLE_PROJECT_DIR=/workspace java -jar /tmp/test.jar </dev/null |
 ## チェックリスト
 
 - [ ] `main` で `./gradlew build` 成功
-- [ ] `build.gradle.kts` / `README.md` / `docs/configuration.md` / marketplace catalogs / plugin.json のバージョン一致
+- [ ] `server/build.gradle.kts` / `README.md` / `docs/configuration.md` / marketplace catalogs / plugin.json のバージョン一致
 - [ ] plugin 関連ファイルまたは canonical skill を変更した PR で `apm.lock.yaml` を更新済み
 - [ ] bump PR が `main` にマージ済み
-- [ ] `git checkout main && git pull` のあと `./gradlew --no-daemon jar` で fat JAR 生成
+- [ ] `git checkout main && git pull` のあと `./gradlew --no-daemon :server:jar` で fat JAR 生成
 - [ ] `vX.Y.Z` タグを `main` HEAD に push
 - [ ] GitHub Release に JAR アセットあり
 - [ ] Release JAR の SHA-256 を記録済み
@@ -226,8 +226,8 @@ timeout 5 env GRADLE_PROJECT_DIR=/workspace java -jar /tmp/test.jar </dev/null |
 |------|------|
 | `main` へ直接 push 拒否 | バージョン bump は必ず PR |
 | `gh: command not found` | `/exec-daemon/gh` または `.cursor/install.sh` 再実行 |
-| Release に古い JAR | bump マージ後に `git pull origin main` したか。タグ・Release **前**に `./gradlew --no-daemon jar` したか。`build.gradle.kts` の `version` と JAR ファイル名が一致するか |
+| Release に古い JAR | bump マージ後に `git pull origin main` したか。タグ・Release **前**に `./gradlew --no-daemon :server:jar` したか。`server/build.gradle.kts` の `version` と JAR ファイル名が一致するか |
 | `server-release.json` SHA 不一致 | Release アセット（または Release 直後に保存した JAR）の `sha256sum` を使う。SHA PR 用に再ビルドした JAR と混同しない |
-| smoke test が `require(jars.size == 1)` で失敗 | `build/libs` に旧バージョンの JAR が残存（`./gradlew jar` は上書きせず別名で残る）。古い `gradle-tapi-mcp-server-*.jar` を削除して再実行 |
+| smoke test が `require(jars.size == 1)` で失敗 | `server/build/libs` に旧バージョンの JAR が残存（`./gradlew :server:jar` は上書きせず別名で残る）。古い `gradle-tapi-mcp-server-*.jar` を削除して再実行 |
 | bump で marketplace を忘れた | Cursor / GitHub Copilot は `metadata.version` と plugin `version` の両方。Codex は plugin `version` のみ。SHA PR で埋めない（リリース bump に含める） |
 | タグが `main` とずれる | `git checkout main && git pull` 後にタグ付け。ずれたら削除して再作成（`git push origin :refs/tags/vX.Y.Z` → 再 tag） |

@@ -12,16 +12,16 @@ This repo **is** the `gradle-tapi-mcp-server` MCP provider. Verification strateg
 Use **shell `./gradlew`** — not the `gradle` MCP server — while compiling or testing code you are editing:
 
 - Cloud bootstrap generated MCP configuration launches the **release** JAR through `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`; it cannot drive a build of the server you are rewriting in the same session.
-- After `./gradlew jar`, restart MCP and point at the local JAR only when you need to **exercise new server behavior** (not for routine compile/test of server changes).
+- After `./gradlew :server:jar`, restart MCP and point at the local JAR only when you need to **exercise new server behavior** (not for routine compile/test of server changes).
 
 | Goal | Command |
 |------|---------|
 | Compile + unit tests | `./gradlew build` |
 | Tests only | `./gradlew test` |
-| Assemble JAR | `./gradlew jar` |
-| Single test class | `./gradlew :test --tests "com.example.gradle.mcp.build.BuildExecutionManagerRunTest"` |
+| Assemble JAR | `./gradlew :server:jar` |
+| Single test class | `./gradlew :server:test --tests "com.example.gradle.mcp.build.BuildExecutionManagerRunTest"` |
 
-Use `:test` (root project) or `:<module>:test` for `--tests` — a bare `test --tests` filter applies to every subproject and fails with `No tests found` in modules that lack the class.
+Use `:server:test` for server tests or `:<module>:test` for module tests with `--tests` — a bare `test --tests` filter applies to every subproject and fails with `No tests found` in modules that lack the class.
 
 For long shell builds, run `./gradlew` in a **background shell session** when the client supports it; otherwise one `./gradlew` invocation per verify round. This is separate from MCP `gradle_run_tasks` `background: true` below.
 

@@ -313,7 +313,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:ebb6b5d2abe452fff1f619aa76fdc7acc7df72051c81c97eb8c3513d798648e9
+  content_hash: sha256:0557b8e7d4d0bc51d3e89c96e1f5da3a51ae9752474e137625f250c72b00639f
 - kind: project-relative
   target: copilot
   value: .agents/skills/github-release
@@ -916,7 +916,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:cce9cda1c7332504d81ba96fdb205fc2143fb04708950a772475914569cc3d88
+  content_hash: sha256:dd04fbe3788b59121ecbd3bc7e17199cc4963cb28d8c1ddd330b59895c046dc5
 - kind: project-relative
   target: copilot
   value: .agents/skills/gradle-tapi-mcp/SKILL.md
@@ -925,7 +925,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:96178e7d5f3d857b720a9760afcd6f9655db3ff0003c57db6858e0c57f2d9c9e
+  content_hash: sha256:4ef973fb763734c3dd3473b075f438e6f7ed34575973b2f112b3d6a97529c126
 - kind: project-relative
   target: copilot
   value: .agents/skills/gradle-wrapper-upgrade
@@ -1051,7 +1051,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:561a69bd03ac1453b7744bf403ca529fd539ff96126bb69624f9de6f49c146e2
+  content_hash: sha256:ce11a26def365265eef53b5ed416e1578ca937705478c2fa3f6e6dea92fcead8
 - kind: project-relative
   target: copilot
   value: .agents/skills/thermo-nuclear-review
@@ -1069,7 +1069,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:f5e415eda1521ed818f940b662f2513615791ae91eb20cc59f355248ae74e9c8
+  content_hash: sha256:04b6f329559c22ab2e5148186224fffbfb684318190555dffb4e5b16505de28a
 - kind: project-relative
   target: copilot
   value: .agents/skills/workflow-router
@@ -1144,8 +1144,8 @@ local_deployed_files:
 - .agents/skills/thermo-nuclear-review
 - .agents/skills/thermo-nuclear-review/SKILL.md
 local_deployed_file_hashes:
-  .agents/skills/copilot-review-preflight/SKILL.md: sha256:ebb6b5d2abe452fff1f619aa76fdc7acc7df72051c81c97eb8c3513d798648e9
-  .agents/skills/gradle-tapi-mcp-server-dev/SKILL.md: sha256:cce9cda1c7332504d81ba96fdb205fc2143fb04708950a772475914569cc3d88
-  .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:96178e7d5f3d857b720a9760afcd6f9655db3ff0003c57db6858e0c57f2d9c9e
-  .agents/skills/release/SKILL.md: sha256:561a69bd03ac1453b7744bf403ca529fd539ff96126bb69624f9de6f49c146e2
-  .agents/skills/thermo-nuclear-review/SKILL.md: sha256:f5e415eda1521ed818f940b662f2513615791ae91eb20cc59f355248ae74e9c8
+  .agents/skills/copilot-review-preflight/SKILL.md: sha256:0557b8e7d4d0bc51d3e89c96e1f5da3a51ae9752474e137625f250c72b00639f
+  .agents/skills/gradle-tapi-mcp-server-dev/SKILL.md: sha256:dd04fbe3788b59121ecbd3bc7e17199cc4963cb28d8c1ddd330b59895c046dc5
+  .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:4ef973fb763734c3dd3473b075f438e6f7ed34575973b2f112b3d6a97529c126
+  .agents/skills/release/SKILL.md: sha256:ce11a26def365265eef53b5ed416e1578ca937705478c2fa3f6e6dea92fcead8
+  .agents/skills/thermo-nuclear-review/SKILL.md: sha256:04b6f329559c22ab2e5148186224fffbfb684318190555dffb4e5b16505de28a

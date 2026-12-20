@@ -12,6 +12,12 @@ pluginManagement {
     }
 }
 
+// Keeps the Kotlin Gradle plugin on the settings classpath so project convention
+// plugins resolve one shared copy without applying it in the root project.
+plugins {
+    id("gradle-tapi-mcp.kotlin-plugin-classpath")
+}
+
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
@@ -29,6 +35,7 @@ dependencyResolutionManagement {
     }
 }
 
+include("server")
 include("mcp-toolkit")
 include("build-output")
 include("build-outcome")
