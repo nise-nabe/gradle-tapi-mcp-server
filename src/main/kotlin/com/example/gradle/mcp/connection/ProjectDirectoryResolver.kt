@@ -1,5 +1,7 @@
 package com.example.gradle.mcp.connection
 
+import com.example.gradle.mcp.util.bestEffortCanonicalDirectory
+import com.example.gradle.mcp.util.sameProjectDirectory
 import com.example.gradle.mcp.protocol.McpErrorCode
 import com.example.gradle.mcp.protocol.McpException
 import com.example.gradle.mcp.protocol.optionalString

@@ -1,4 +1,4 @@
-package com.example.gradle.mcp.connection
+package com.example.gradle.mcp.util
 
 import java.io.File
 import java.nio.file.Files
