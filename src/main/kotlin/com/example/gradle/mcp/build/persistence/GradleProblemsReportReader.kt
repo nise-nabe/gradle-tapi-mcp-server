@@ -87,9 +87,16 @@ internal object GradleProblemsReportReader {
         if (reportTasks.isEmpty()) {
             return true
         }
+        // The report's requested tasks are the invocation line as typed, so
+        // task-bound options ride along (test --tests com.example.FooTest).
+        // Exact-set matching would reject the build's own report in that
+        // case, and losing a legitimate recovery is worse than the residual
+        // overlap false-positive, so accept when the build's tasks all appear
+        // in the invocation line; fully disjoint invocations are foreign.
         fun normalize(tasks: List<String>): Set<String> =
             tasks.map { it.trim().removePrefix(":") }.filter { it.isNotEmpty() }.toSet()
-        return normalize(reportTasks) == normalize(expectedTasks)
+        val reportTaskSet = normalize(reportTasks)
+        return normalize(expectedTasks).all { it in reportTaskSet }
     }
 
     internal fun reportAlreadyRecovered(recordDir: File): Boolean =
