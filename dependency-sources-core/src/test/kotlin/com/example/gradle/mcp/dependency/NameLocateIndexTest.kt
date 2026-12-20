@@ -14,6 +14,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlin.random.Random
 
 class GapEliasDeltaCodecTest {
@@ -1046,6 +1048,47 @@ class NameLocateIndexTest {
         inflightTmp.exists() shouldBe true
         indexDir.exists() shouldBe true
         NameLocateIndex.tryLoad(indexDir, fingerprint, TokenMode.ALL).trackForClose().shouldNotBeNull()
+    }
+
+    @Test
+    fun `backup cleanup does not follow directory symlinks`() {
+        val sources = File(tempDir, "src-backup-symlink").apply { mkdirs() }
+        File(sources, "A.kt").writeText("fun Foo() {}")
+        val members = listOf(KeepSetMember(gav = "g:a:1", sourceRoot = sources))
+        val fingerprint = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", members)
+        val index = NameLocateIndex.build(members, TokenMode.ALL, fingerprint, "explicit")
+        val indexDir = File(tempDir, "idx-backup-symlink")
+        index.writeTo(indexDir)
+        val victimDir = File(tempDir, "backup-victim").apply { mkdirs() }
+        val victimFile = File(victimDir, "keep.txt").apply { writeText("keep") }
+        Files.createSymbolicLink(File(indexDir, "escape").toPath(), victimDir.toPath())
+
+        index.writeTo(indexDir)
+
+        victimFile.exists() shouldBe true
+    }
+
+    @Test
+    fun `stale sibling cleanup does not follow directory symlinks`() {
+        val sources = File(tempDir, "src-stale-symlink").apply { mkdirs() }
+        File(sources, "A.kt").writeText("fun Foo() {}")
+        val members = listOf(KeepSetMember(gav = "g:a:1", sourceRoot = sources))
+        val fingerprint = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", members)
+        val index = NameLocateIndex.build(members, TokenMode.ALL, fingerprint, "explicit")
+        val indexDir = File(tempDir, "idx-stale-symlink")
+        index.writeTo(indexDir)
+        val victimDir = File(tempDir, "stale-victim").apply { mkdirs() }
+        val victimFile = File(victimDir, "keep.txt").apply { writeText("keep") }
+        val staleOld = File(tempDir, "idx-stale-symlink.old-222")
+        Files.createSymbolicLink(staleOld.toPath(), victimDir.toPath())
+        victimDir.setLastModified(
+            System.currentTimeMillis() - NameLocateIndex.STALE_SIBLING_AGE_MS - 60_000,
+        ) shouldBe true
+
+        index.writeTo(indexDir)
+
+        victimFile.exists() shouldBe true
+        Files.exists(staleOld.toPath(), LinkOption.NOFOLLOW_LINKS) shouldBe false
     }
 
     @Test

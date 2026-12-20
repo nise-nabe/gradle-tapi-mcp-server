@@ -286,12 +286,12 @@ class NameLocateIndex private constructor(
                 }
                 // Best-effort: an unmapped leftover (e.g. mmap'd postings.bin on
                 // Windows) is swept by the next writeTo instead of failing here.
-                backup.deleteRecursively()
+                deleteRecursivelyWithoutFollowingSymlinksBestEffort(backup)
             } else {
                 Files.move(tmp.toPath(), directory.toPath())
             }
         } catch (error: Exception) {
-            tmp.deleteRecursively()
+            deleteRecursivelyWithoutFollowingSymlinksBestEffort(tmp)
             throw error
         }
     }
@@ -314,7 +314,7 @@ class NameLocateIndex private constructor(
                     (it.name.startsWith(tmpPrefix) || it.name.startsWith(oldPrefix)) &&
                     it.lastModified() < staleBefore
             }
-            ?.forEach { it.deleteRecursively() }
+            ?.forEach { deleteRecursivelyWithoutFollowingSymlinksBestEffort(it) }
     }
 
     private fun writeDictionary(directory: File) {
