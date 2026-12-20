@@ -21,7 +21,40 @@ class ClientConnectionBuildNotifierTest {
         val scope: CoroutineScope,
     )
 
-    private fun notifierHarness(gate: CountDownLatch? = null): Harness {
+    @Test
+    fun `log notifications below the accepted level are dropped before queueing`() {
+        val harness = notifierHarness(logLevelAccepted = { it.ordinal >= LoggingLevel.Warning.ordinal })
+        try {
+            harness.notifier.notifyLog("info-line", LoggingLevel.Info)
+            harness.notifier.notifyLog("debug-line", LoggingLevel.Debug)
+            harness.notifier.notifyLog("warning-line", LoggingLevel.Warning)
+            harness.notifier.notifyLog("error-line", LoggingLevel.Error)
+            awaitCount(harness.received, 2)
+            Thread.sleep(200)
+            harness.received shouldBe listOf("log", "log")
+        } finally {
+            harness.scope.cancel()
+        }
+    }
+
+    @Test
+    fun `progress notifications are not filtered by the log level`() {
+        val harness = notifierHarness(logLevelAccepted = { false })
+        try {
+            harness.notifier.notifyProgress(0.0, 1.0, "start")
+            harness.notifier.notifyLog("dropped", LoggingLevel.Info)
+            awaitCount(harness.received, 1)
+            Thread.sleep(200)
+            harness.received shouldBe listOf("progress")
+        } finally {
+            harness.scope.cancel()
+        }
+    }
+
+    private fun notifierHarness(
+        gate: CountDownLatch? = null,
+        logLevelAccepted: (LoggingLevel) -> Boolean = { true },
+    ): Harness {
         val received = Collections.synchronizedList(mutableListOf<String>())
         val connection = Proxy.newProxyInstance(
             ClientConnection::class.java.classLoader,
@@ -44,7 +77,7 @@ class ClientConnectionBuildNotifierTest {
         } as ClientConnection
         val scope = CoroutineScope(SupervisorJob())
         return Harness(
-            ClientConnectionBuildNotifier(scope, connection, ProgressToken("tok")),
+            ClientConnectionBuildNotifier(scope, connection, ProgressToken("tok"), logLevelAccepted),
             received,
             scope,
         )

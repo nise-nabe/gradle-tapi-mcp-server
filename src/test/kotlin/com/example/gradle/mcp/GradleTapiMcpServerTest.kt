@@ -72,6 +72,29 @@ class GradleTapiMcpServerTest {
         }
     }
 
+    @Test
+    fun `server session registers a logging setLevel handler`() {
+        runBlocking {
+            val connectionManager = GradleConnectionManager()
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val server = createGradleTapiServer(
+                    runtime = DefaultGradleMcpRuntime(
+                        connectionManager,
+                        BuildExecutionManager(connectionManager),
+                    ),
+                    serverScope = scope,
+                )
+                val serverSession = server.createSession(ClosingTransport())
+
+                serverSession.requestHandlers.keys.any { it.contains("logging/setLevel") }.shouldBeTrue()
+                serverSession.close()
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
     private class ClosingTransport : Transport {
         private val closeCallbacks = CopyOnWriteArrayList<() -> Unit>()
 
