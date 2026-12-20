@@ -49,7 +49,9 @@ in client config only apply to `command` servers.
 
 `--allowed-project-root=<path>` may be repeated. When at least one root is configured, every
 transport rejects client access to projects outside those roots or their children, including
-symlink escapes. This is a server-wide authorization boundary, not a per-token tenant ACL: every
+symlink escapes. When Gradle would connect to an ancestor settings build, that effective build
+root must also be inside the configured roots; normally configure the Gradle build root rather
+than one of its subprojects. This is a server-wide authorization boundary, not a per-token tenant ACL: every
 authenticated client may use every configured root. For mutually distrusting tenants, run one
 server process per tenant or use a reverse proxy that routes each identity to a dedicated server.
 

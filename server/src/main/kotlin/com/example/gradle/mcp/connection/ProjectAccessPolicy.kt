@@ -4,6 +4,7 @@ import com.example.gradle.mcp.protocol.McpErrorCode
 import com.example.gradle.mcp.protocol.McpException
 import com.example.gradle.mcp.util.realPathResolvingSymlinks
 import java.io.File
+import java.nio.file.Files
 import java.nio.file.Path
 
 /**
@@ -21,16 +22,48 @@ class ProjectAccessPolicy private constructor(
     }
 
     fun requireAllowed(directory: File): File {
-        if (!isAllowed(directory)) {
+        val roots = allowedRoots ?: return directory
+        val candidate = realPathResolvingSymlinks(directory).normalize()
+        if (!isAllowedPath(candidate)) {
             throw McpException(
                 McpErrorCode.INVALID_ARGUMENT,
                 "projectDirectory is outside the server's allowed project roots: ${directory.path}",
             )
         }
+        val buildRoot = nearestGradleSettingsRoot(candidate)
+        if (buildRoot != null && !isAllowedPath(buildRoot)) {
+            throw McpException(
+                McpErrorCode.INVALID_ARGUMENT,
+                "projectDirectory belongs to a Gradle build outside the server's allowed project roots: ${buildRoot.toFile().path}",
+            )
+        }
         return directory
     }
 
+    private fun isAllowedPath(candidate: Path): Boolean {
+        val roots = allowedRoots ?: return true
+        return roots.any { root -> candidate == root || candidate.startsWith(root) }
+    }
+
+    /**
+     * Gradle connects to the nearest ancestor settings build, not merely to the
+     * directory passed by the client. Checking only that directory would let a
+     * child inside an allowed root silently configure and execute its parent
+     * build outside the boundary.
+     */
+    private fun nearestGradleSettingsRoot(directory: Path): Path? {
+        var current = directory
+        while (true) {
+            if (SETTINGS_FILE_NAMES.any { Files.isRegularFile(current.resolve(it)) }) {
+                return current
+            }
+            current = current.parent ?: return null
+        }
+    }
+
     companion object {
+        private val SETTINGS_FILE_NAMES = listOf("settings.gradle", "settings.gradle.kts", "settings.gradle.dcl")
+
         val UNRESTRICTED = ProjectAccessPolicy(null)
 
         fun fromDirectories(directories: List<File>?): ProjectAccessPolicy {
