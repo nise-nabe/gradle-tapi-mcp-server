@@ -1,5 +1,6 @@
 package com.example.gradle.mcp.connection
 
+import com.example.gradle.mcp.build.CapturingStreams
 import com.example.gradle.mcp.GradleMcpRuntime
 import com.example.gradle.mcp.build.BuildExecutionManager
 import com.example.gradle.mcp.protocol.McpErrorCode
@@ -17,9 +18,7 @@ import com.example.gradle.mcp.protocol.registerTool
 import io.modelcontextprotocol.kotlin.sdk.server.Server
 import kotlinx.coroutines.CoroutineScope
 import org.gradle.tooling.ProjectConnection
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.PrintStream
 import java.nio.charset.Charset
 
 private const val JAVA_RUNTIMES_DETECTION_SOURCE_BUILD_ENVIRONMENT = "buildEnvironment"
@@ -163,15 +162,16 @@ internal object JavaRuntimesCollector {
         connection: ProjectConnection,
         projectDirectory: File,
     ): List<DetectedJdk> {
-        val stdout = ByteArrayOutputStream()
-        val stderr = ByteArrayOutputStream()
+        // Bounded tail capture: the toolchain report is task output and lands
+        // at the end, while a misbehaving build script cannot exhaust server
+        // memory with configuration-time noise.
+        val streams = CapturingStreams()
         try {
             val launcher = connection.newBuild()
                 .forTasks("javaToolchains")
                 .addArguments("-q")
             com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(launcher)
-            launcher.setStandardOutput(PrintStream(stdout, true, Charset.defaultCharset()))
-            launcher.setStandardError(PrintStream(stderr, true, Charset.defaultCharset()))
+            streams.applyTo(launcher)
             launcher.run()
         } catch (exception: Exception) {
             if (exception is InterruptedException) {
@@ -179,21 +179,20 @@ internal object JavaRuntimesCollector {
             }
             throw McpException(
                 McpErrorCode.BUILD_FAILED,
-                buildFailureMessage(projectDirectory, exception, stdout, stderr),
+                buildFailureMessage(projectDirectory, exception, streams),
                 exception,
             )
         }
-        return JavaToolchainsParser.parse(stdout.toString(Charset.defaultCharset()))
+        return JavaToolchainsParser.parse(streams.stdoutText())
     }
 
     private fun buildFailureMessage(
         projectDirectory: File,
         exception: Exception,
-        stdout: ByteArrayOutputStream,
-        stderr: ByteArrayOutputStream,
+        streams: CapturingStreams,
     ): String {
-        val stdoutExcerpt = stdout.toString(Charset.defaultCharset()).trim().take(300)
-        val stderrExcerpt = stderr.toString(Charset.defaultCharset()).trim().take(300)
+        val stdoutExcerpt = streams.stdoutText().trim().take(300)
+        val stderrExcerpt = streams.stderrText().trim().take(300)
         return buildString {
             append("Failed to detect installed JDKs for ${projectDirectory.path} via `javaToolchains -q`.")
             exception.message?.takeIf(String::isNotBlank)?.let { append(" $it") }
