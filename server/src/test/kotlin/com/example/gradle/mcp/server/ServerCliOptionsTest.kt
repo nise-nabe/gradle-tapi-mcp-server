@@ -58,6 +58,15 @@ class ServerCliOptionsTest {
     }
 
     @Test
+    fun `help bypasses remote bind validation`() {
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--host=0.0.0.0", "--help"),
+        )
+
+        options.showHelp shouldBe true
+    }
+
+    @Test
     fun `streamable http accepts loopback host without explicit opt-in`() {
         val options = ServerCliOptions.parse(
             arrayOf("--transport=streamable-http", "--host=127.0.0.1"),

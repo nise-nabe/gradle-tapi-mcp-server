@@ -85,7 +85,7 @@ data class ServerCliOptions(
             }
 
             val http = HttpEndpoint(host, port, path, allowedHosts, allowedOrigins, allowUnauthenticatedRemote)
-            if (transport == McpTransport.STREAMABLE_HTTP) {
+            if (!showHelp && transport == McpTransport.STREAMABLE_HTTP) {
                 validateStreamableHttpBind(http)
             }
             return ServerCliOptions(
