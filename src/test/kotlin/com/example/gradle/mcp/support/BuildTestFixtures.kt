@@ -362,3 +362,16 @@ private fun chainingProxy(
             else -> self
         }
     }
+
+/** Writes [text] through the same print-stream wiring production builds use. */
+fun CapturingStreams.appendStdoutForTests(text: String) {
+    val stream = stdoutPrintStream()
+    stream.print(text)
+    stream.flush()
+}
+
+fun CapturingStreams.appendStderrForTests(text: String) {
+    val stream = stderrPrintStream()
+    stream.print(text)
+    stream.flush()
+}

@@ -1,5 +1,7 @@
 package com.example.gradle.mcp.build.persistence
 
+import com.example.gradle.mcp.support.appendStdoutForTests
+import com.example.gradle.mcp.support.appendStderrForTests
 import com.example.gradle.mcp.build.BuildKind
 import com.example.gradle.mcp.build.BuildProblemSnapshot
 import com.example.gradle.mcp.build.FailedTestSnapshot
