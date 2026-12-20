@@ -386,8 +386,23 @@ class McpBuildRecorderSupport {
             return null
         }
         def failureNode = firstChildElement(testCase, 'failure') ?: firstChildElement(testCase, 'error')
+        def flakyNode = firstChildElement(testCase, 'flakyFailure') ?: firstChildElement(testCase, 'flakyError')
         def skipped = firstChildElement(testCase, 'skipped') != null
         def displayName = [className, methodName].findAll { it }.join('.')
+        if (failureNode == null && flakyNode != null) {
+            // Failed-then-retried-successful test: the testcase has no hard
+            // failure, but the flakyFailure/flakyError elements carry the
+            // failure the retry recovered from.
+            return [
+                result         : 'flaky',
+                className      : className,
+                methodName     : methodName,
+                displayName    : displayName,
+                failureMessage : flakyNode.getAttribute('message') ?: flakyNode.textContent,
+                exceptionType  : flakyNode.getAttribute('type') ?: null,
+                failureType    : testFailureTypeFromException(flakyNode.getAttribute('type') ?: null),
+            ]
+        }
         if (failureNode != null) {
             def exceptionType = failureNode.getAttribute('type') ?: null
             def message = failureNode.getAttribute('message') ?: failureNode.textContent
@@ -991,14 +1006,14 @@ class McpBuildRecorderSupport {
         }
     }
 
-    static void mergeFailuresSnapshot(String dirPath, List testFailures, List problems) {
+    static void mergeFailuresSnapshot(String dirPath, List testFailures, List problems, List flakyTests = null) {
         def lock = APPEND_EVENT_LOCKS.computeIfAbsent(dirPath, { new Object() })
         synchronized(lock) {
             def existing = readGradleFailures(dirPath)
             writeGradleFailuresUnlocked(dirPath, [
                 schemaVersion: 1,
                 testFailures : mergeTestFailureLists(existing.testFailures ?: [], testFailures ?: []),
-                flakyTests   : existing.flakyTests ?: [],
+                flakyTests   : mergeTestFailureLists(existing.flakyTests ?: [], flakyTests ?: []),
                 problems     : mergeProblemLists(existing.problems ?: [], problems ?: []),
             ])
         }
@@ -1019,6 +1034,7 @@ abstract class McpConfigurationCacheRecorderService
 
     private java.util.Timer heartbeatTimer
     private final List<Map> collectedTestFailures = Collections.synchronizedList(new ArrayList<Map>())
+    private final List<Map> collectedFlakyTests = Collections.synchronizedList(new ArrayList<Map>())
     private final List<Map> collectedProblems = Collections.synchronizedList(new ArrayList<Map>())
     private final Set<String> recordedTestKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
     private final Set<String> recordedProblemKeys = Collections.synchronizedSet(new LinkedHashSet<String>())
@@ -1316,7 +1332,12 @@ abstract class McpConfigurationCacheRecorderService
     }
 
     void recordXmlTestOutcome(Map outcome, boolean taskFailed, String taskPath) {
-        if (McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
+        // Flaky outcomes must reach the snapshot even when the listener
+        // finished the test: the listener observes individual attempts and
+        // cannot know a failure was recovered by a retry, while the XML
+        // flakyFailure/flakyError elements are the final word. Success and
+        // failure keys dedupe against the listener's own records.
+        if (outcome.result != 'flaky' && McpBuildRecorderSupport.xmlOutcomeCoveredByListener(
             outcome,
             listenerFinishedTestKeys,
             taskPath,
@@ -1348,6 +1369,30 @@ abstract class McpConfigurationCacheRecorderService
                 return
             }
             appendFailedTestOutcome(outcome, taskPath)
+            return
+        }
+        if (outcome.result == 'flaky') {
+            if (recordedTestKeys.add("flaky:${key}")) {
+                collectedFlakyTests.add([
+                    taskPath       : taskPath,
+                    className      : outcome.className,
+                    methodName     : outcome.methodName,
+                    displayName    : outcome.displayName,
+                    failureMessage : outcome.failureMessage,
+                    exceptionType  : outcome.exceptionType,
+                    failureType    : outcome.failureType,
+                ])
+            }
+            if (recordedTestKeys.add("success:${key}")) {
+                appendEvent([
+                    ts          : java.time.Instant.now().toString(),
+                    type        : "TEST_SUCCESS",
+                    displayName : outcome.displayName,
+                    className   : outcome.className,
+                    methodName  : outcome.methodName,
+                    taskPath    : taskPath,
+                ])
+            }
             return
         }
         if (outcome.result == 'skipped' && recordedTestKeys.add("skip:${key}")) {
@@ -1439,6 +1484,7 @@ abstract class McpConfigurationCacheRecorderService
             recordDirPath,
             collectedTestFailures.collect { it },
             collectedProblems.collect { it },
+            collectedFlakyTests.collect { it },
         )
     }
 

@@ -99,6 +99,69 @@ class McpConfigurationCacheRecorderFailuresTest {
     }
 
     @Test
+    fun `reads a flaky testcase from JUnit XML`(@TempDir tempDir: File) {
+        val xml = File(tempDir, "TEST-com.example.FooTest.xml")
+        xml.writeText(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <testsuite name="com.example.FooTest" tests="1" failures="0">
+              <testcase name="bar()" classname="com.example.FooTest">
+                <flakyFailure message="expected:&lt;1&gt; but was:&lt;0&gt;" type="org.opentest4j.AssertionFailedError">stack</flakyFailure>
+              </testcase>
+            </testsuite>
+            """.trimIndent(),
+        )
+
+        @Suppress("UNCHECKED_CAST")
+        val outcomes = supportClass.getMethod("readTestOutcomes", File::class.java)
+            .invoke(null, xml) as List<Map<String, Any?>>
+
+        outcomes shouldHaveSize 1
+        outcomes.single()["result"] shouldBe "flaky"
+        outcomes.single()["methodName"] shouldBe "bar"
+        outcomes.single()["exceptionType"] shouldBe "org.opentest4j.AssertionFailedError"
+    }
+
+    @Test
+    fun `mergeFailuresSnapshot merges flaky tests into gradle failures`(@TempDir tempDir: File) {
+        val flaky = listOf(
+            mapOf(
+                "taskPath" to ":app:test",
+                "className" to "com.example.FooTest",
+                "methodName" to "bar",
+                "displayName" to "com.example.FooTest.bar",
+                "failureMessage" to "boom",
+                "exceptionType" to "org.opentest4j.AssertionFailedError",
+                "failureType" to "assertion",
+            ),
+        )
+
+        supportClass.getMethod(
+            "mergeFailuresSnapshot",
+            String::class.java,
+            List::class.java,
+            List::class.java,
+            List::class.java,
+        ).invoke(null, tempDir.absolutePath, emptyList<Any>(), emptyList<Any>(), flaky)
+        // A second merge must not duplicate the same flaky outcome.
+        supportClass.getMethod(
+            "mergeFailuresSnapshot",
+            String::class.java,
+            List::class.java,
+            List::class.java,
+            List::class.java,
+        ).invoke(null, tempDir.absolutePath, emptyList<Any>(), emptyList<Any>(), flaky)
+
+        @Suppress("UNCHECKED_CAST")
+        val written = supportClass.getMethod("readGradleFailures", String::class.java)
+            .invoke(null, tempDir.absolutePath) as Map<String, Any?>
+        val flakyTests = written["flakyTests"] as List<*>
+
+        flakyTests.size shouldBe 1
+        (flakyTests.single() as Map<*, *>)["methodName"] shouldBe "bar"
+    }
+
+    @Test
     fun `finds default test-results XML for a task path`(@TempDir projectDir: File) {
         val xmlDir = File(projectDir, "app/build/test-results/test").apply { mkdirs() }
         File(xmlDir, "TEST-com.example.FooTest.xml").writeText("<testsuite/>")
