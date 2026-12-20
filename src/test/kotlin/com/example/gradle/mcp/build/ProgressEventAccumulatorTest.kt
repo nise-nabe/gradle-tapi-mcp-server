@@ -7,6 +7,35 @@ import org.junit.jupiter.api.Test
 
 class ProgressEventAccumulatorTest {
     @Test
+    fun `live junit-style test keys match the disk reconstruction body format`() {
+        val accumulator = ProgressEventAccumulator()
+        accumulator.apply(ProgressEventTypes.TEST_START, "Test sameCase()(com.example.SharedTest)", taskPath = ":app:test")
+
+        val snapshot = accumulator.snapshot(
+            status = BuildProgressTracker.STATUS_RUNNING,
+            currentOperation = null,
+            recentEvents = emptyList(),
+            totalEventCount = 1,
+        )
+
+        // Disk TEST_START reconstruction writes com.example.SharedTest.sameCase()
+        // for the same in-flight test; live keys must use that body format.
+        snapshot.runningTasks shouldBe listOf(":app:test > com.example.SharedTest.sameCase()")
+    }
+
+    @Test
+    fun `parameterized junit-style test keys keep their parameter list`() {
+        TaskProgressKey.fromDisplayName("Test bar(int)(com.example.FooTest)", ProgressEventTypes.TEST_START) shouldBe
+            "com.example.FooTest.bar(int)"
+    }
+
+    @Test
+    fun `free-form test display names without a class group pass through`() {
+        TaskProgressKey.fromDisplayName("Test my method name", ProgressEventTypes.TEST_START) shouldBe
+            "my method name"
+    }
+
+    @Test
     fun `disk and accumulator produce the same snapshot for running task events`() {
         val events = listOf(
             DiskBuildEvent("2026-06-14T10:00:00Z", ProgressEventTypes.TASK_START, ":app:compile"),
