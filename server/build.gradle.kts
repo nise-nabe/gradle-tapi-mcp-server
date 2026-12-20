@@ -1,21 +1,21 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("gradle-tapi-mcp.kotlin-conventions")
     alias(libs.plugins.kotlin.serialization)
     application
 }
 
-group = "com.example"
 version = "0.18.1"
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
-    }
-}
 
 val resolutionModelEmbed = configurations.create("resolutionModelEmbed") {
     isCanBeConsumed = false
     isCanBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+    }
 }
 
 dependencies {
@@ -31,7 +31,7 @@ dependencies {
     implementation(project(":dependency-sources-mcp"))
     implementation(project(":resolution-model"))
     runtimeOnly(libs.slf4j.simple)
-    resolutionModelEmbed(project(path = ":resolution-model", configuration = "runtimeElements"))
+    resolutionModelEmbed(project(":resolution-model"))
 }
 
 tasks.processResources {
@@ -49,10 +49,7 @@ testing {
     suites {
         @Suppress("UnstableApiUsage")
         getByName<JvmTestSuite>("test") {
-            useJUnitJupiter(libs.versions.junit.get())
             dependencies {
-                implementation(platform(libs.kotest.bom))
-                implementation(libs.kotest.assertions.core)
                 implementation(libs.groovy)
                 implementation(libs.groovy.json)
             }
@@ -73,6 +70,7 @@ configurations.named("runtimeClasspath") {
 }
 
 tasks.jar {
+    archiveBaseName.set("gradle-tapi-mcp-server")
     manifest {
         attributes(
             "Main-Class" to "com.example.gradle.mcp.GradleTapiMcpServerLauncher",
@@ -80,7 +78,10 @@ tasks.jar {
         )
     }
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-    from(configurations.runtimeClasspath.get().map { if (it.isDirectory) it else zipTree(it) })
+    val runtimeClasspath = configurations.named("runtimeClasspath")
+    from(runtimeClasspath.map { classpath ->
+        classpath.map { file -> if (file.isDirectory) file else zipTree(file) }
+    })
 }
 
 tasks.withType<Test>().configureEach {
@@ -127,7 +128,11 @@ val launcherSmokeTest = tasks.register<Test>("launcherSmokeTest") {
     filter {
         includeTestsMatching("com.example.gradle.mcp.GradleTapiMcpServerLauncherSmokeTest")
     }
-    dependsOn(tasks.jar)
+    val launcherJar = tasks.jar.flatMap { it.archiveFile }
+    inputs.file(launcherJar)
+    doFirst {
+        systemProperty("gradle.tapi.mcp.launcherJar", launcherJar.get().asFile.absolutePath)
+    }
 }
 
 tasks.check {

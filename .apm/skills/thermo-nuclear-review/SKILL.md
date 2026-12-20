@@ -39,8 +39,8 @@ checklist items verifiable by Grep / targeted `Read` on changed paths.
 
 | Changed area | Preflight section |
 |--------------|-------------------|
-| `src/main/**`, `src/test/**` | MCP server implementation |
-| `build.gradle.kts`, `gradle/**`, `settings.gradle.kts` | Build / version catalog |
+| `server/src/main/**`, `server/src/test/**` | MCP server implementation |
+| `**/build.gradle.kts`, `gradle/**`, `settings.gradle.kts` | Build / version catalog |
 | `.cursor/`, `skills/`, `AGENTS.md`, `README.md`, `docs/` | Agent docs and release sync |
 
 Output a **findings table** (id, source, path, priority, action). Sources: `deterministic` only.
@@ -51,7 +51,7 @@ Output a **findings table** (id, source, path, priority, action). Sources: `dete
 |------|------|----------|
 | **A** | ≤2 changed files **and** ≤30 net lines | **Skip** — Phase 1 table is the audit |
 | **B** | Typical code PR (not Tier A or C) | **One** audit subagent |
-| **C** | >5 files **or** >200 net lines **or** `src/main/**` / `src/test/**` touched | **One** audit subagent + **one** post-fix closure subagent (Phase 5 only) |
+| **C** | >5 files **or** >200 net lines **or** `server/src/main/**` / `server/src/test/**` touched | **One** audit subagent + **one** post-fix closure subagent (Phase 5 only) |
 
 When multiple tiers match, use the **highest** tier (C > B > A).
 
@@ -86,7 +86,7 @@ No SHIP with open P3 rows marked "later" without an issue link.
 
 1. Batch fixes per file; prefer one commit.
 2. Verify by change type:
-   - **Server code** (`src/main/**`, `src/test/**`, build scripts): shell `./gradlew test` (targeted `--tests` when possible) or `./gradlew build`.
+   - **Server code** (`server/src/main/**`, `server/src/test/**`, build scripts): shell `./gradlew test` (targeted `--tests` when possible) or `./gradlew build`.
    - **Docs / `.cursor/` / `AGENTS.md` only**: canonical verify in `gradle-mcp.mdc` (MCP `gradle_run_tasks` `["build"]` with `background: true` + poll, or `./gradlew build`).
 3. Update findings table: `fixed` / `issue #NNN` / `wontfix` (with reason).
 

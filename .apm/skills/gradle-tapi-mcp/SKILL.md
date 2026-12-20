@@ -16,7 +16,7 @@ directory. This repo's MCP config does not set `--tools` / `GRADLE_TAPI_TOOLS`, 
 Do not point MCP at a JAR built from this workspace during Cloud Agent bootstrap — the Gradle build
 that compiles the server cannot use MCP while that same project is being built.
 
-When developing server code locally, rebuild with `./gradlew jar` and restart MCP with the local
+When developing server code locally, rebuild with `./gradlew :server:jar` and restart MCP with the local
 JAR only after you need to test server changes (not during `./gradlew build` of this repo).
 
 ## Workflow (token-efficient)

@@ -18,7 +18,7 @@
 - GitHub repository: `nise-nabe/gradle-tapi-mcp-server` (public, default branch `main`).
 - Stack: Kotlin 2.5.0, Java 17 toolchain, **Kotlin** MCP SDK 0.16.0 (`io.modelcontextprotocol:kotlin-sdk-server`), Gradle Tooling API 9.9.4, kotlinx.serialization（ツール結果 JSON・MCP ワイヤ）。
 - Build uses `gradle/libs.versions.toml`, `dependencyResolutionManagement` with `FAIL_ON_PROJECT_REPOS`, JVM Test Suites (JUnit 5), Configuration Cache, and Isolated Projects (`org.gradle.isolated-projects=true`).
-- Multi-module: root MCP server plus `:dependency-sources-core` / `:dependency-sources-mcp` for dependency-sources name locate and `:resolution-model` for `ResolutionResult` tooling models; feature subpackages (`build`, `cache`, `connection`, `model`, `protocol`, `server`, `dependency`) under `com.example.gradle.mcp`; MCP tool definitions live in each feature package with shared helpers in `protocol`; `build-logic` deferred until further need arises.
+- Multi-module: `:server` MCP application plus `:dependency-sources-core` / `:dependency-sources-mcp` for dependency-sources name locate and `:resolution-model` for `ResolutionResult` tooling models; feature subpackages (`build`, `cache`, `connection`, `model`, `protocol`, `server`, `dependency`) under `com.example.gradle.mcp`; MCP tool definitions live in each feature package with shared helpers in `protocol`; shared build conventions live in the `build-logic` composite build; its settings plugin keeps the Kotlin Gradle plugin on one shared classpath.
 - `gradle-wrapper.jar` is explicitly un-ignored so clones can run `./gradlew`.
 - Cursor Cloud bootstraps via `.cursor/environment.json` → `.cursor/install.sh` (APM deployment, gh symlink, JDK 17/21); the Gradle MCP launcher downloads its release JAR lazily.
 - Agent skill at `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/` (install via Cursor/Codex/Copilot marketplace or `devin plugins install nise-nabe/gradle-tapi-mcp-server#plugins/gradle-tapi-mcp`, or copy to `~/.cursor/skills/` globally) documents token-efficient MCP workflows: prefer `gradle_get_project_overview`; use `gradle_get_build_cache_status` for cache settings; task lists omitted unless `includeTasks=true`; run output omitted by default (`includeOutput=false`; outcome/buildSummary only). Dependency-sources index → search → read workflow (with JSON examples) lives in `docs/dependency-sources.md`. Idea keep-set is the current project's attached sources; other versions / Kotlin / plugin GAVs use `artifacts[]` + `downloadSources: true` (do not list Gradle user home).
@@ -29,7 +29,7 @@
 - Tool registration can be limited at startup with `--tools=<list>` or `GRADLE_TAPI_TOOLS` (CLI wins; blank env is unset). Entries are exact tool names and/or profiles (`all`, `minimal` in `McpToolProfiles`); default is every tool. Unknown names and an empty selection fail startup on stderr (stdout stays JSON-RPC). Resources stay registered because they call payload functions directly.
 - Long Gradle builds: set `background=true` on `gradle_run_tasks`/`gradle_run_tests`, then poll `gradle_get_build_status` (prefer plain short polls; `waitUntilComplete` is server-side only and capped—do not rely on one long wait vs MCP client timeouts); a second background run for the same project enqueues (`queueIfBusy` defaults true); call `gradle_cancel_build` to stop unneeded background runs.
 - Generated Cursor MCP config (`.cursor/mcp.json`) launches `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`; the launcher downloads the checksummed release JAR and defaults `GRADLE_PROJECT_DIR` to the process working directory. Global `~/.cursor/mcp.json` works for other Gradle projects using a release JAR.
-- After MCP server code changes, rebuild the JAR with `./gradlew jar` and restart MCP servers in Cursor.
+- After MCP server code changes, rebuild the JAR with `./gradlew :server:jar` and restart MCP servers in Cursor.
 - `main` is branch-protected; push feature branches and open PRs instead of pushing directly to `main`.
 
 ## Cursor Cloud specific instructions
@@ -49,7 +49,7 @@ Kotlin/JVM MCP server (stdio) with optional `:dependency-sources-*` modules. No 
 
 1. Installs APM and deploys locked agent primitives, including generated `.cursor/mcp.json` and `.mcp.json`
 2. Configures `gh` from `/exec-daemon/gh` (optional `GH_TOKEN` / `GITHUB_TOKEN` login)
-3. Ensures **JDK 17** for `./gradlew` (toolchain in `build.gradle.kts`; JDK 21+ can run the MCP JAR at runtime)
+3. Ensures **JDK 17** for `./gradlew` (toolchain in the `build-logic` convention plugins; JDK 21+ can run the MCP JAR at runtime)
 
 The generated MCP configs launch `plugins/gradle-tapi-mcp/scripts/run-mcp.sh`, which downloads the checksummed release JAR lazily. Token-efficient workflows: `.agents/skills/gradle-tapi-mcp/SKILL.md` (repo summary) and `plugins/gradle-tapi-mcp/skills/gradle-tapi-mcp/` (full reference). Release workflow: `.agents/skills/release/SKILL.md`. Marketplace catalogs: `.cursor-plugin/marketplace.json` (Cursor), `.agents/plugins/marketplace.json` (Codex), `.github/plugin/marketplace.json` (GitHub Copilot). Devin has no catalog file — it installs the plugin by git-subdir (`owner/repo#plugins/gradle-tapi-mcp`) using `plugins/gradle-tapi-mcp/.devin-plugin/plugin.json`; do not add a repo-root `.devin-plugin/` meta-plugin (the root `AGENTS.md` would become an always-on rule for installers).
 
@@ -81,21 +81,21 @@ Use `gh` only when no built-in tool covers the operation (for example creating a
 
 | Goal | Command |
 |------|---------|
-| Build JAR | `./gradlew jar` → `build/libs/gradle-tapi-mcp-server-0.18.1.jar` |
+| Build JAR | `./gradlew :server:jar` → `server/build/libs/gradle-tapi-mcp-server-0.18.1.jar` |
 | Unit tests | `./gradlew test` (JUnit 5; mocked Tooling API, no Gradle daemon) |
 | Full verify | `./gradlew build` (compile + test + assemble) |
 | Lint | Not configured; use `./gradlew build` as compile/test gate |
-| Run MCP server | `GRADLE_PROJECT_DIR=/workspace java -jar build/libs/gradle-tapi-mcp-server-0.18.1.jar` |
+| Run MCP server | `GRADLE_PROJECT_DIR=/workspace java -jar server/build/libs/gradle-tapi-mcp-server-0.18.1.jar` |
 
 Logging goes to **stderr** only; **stdout** is reserved for MCP JSON-RPC (newline-delimited JSON).
 
 ### E2E smoke test (MCP + Gradle Tooling API)
 
-After `./gradlew jar`, drive the server over stdio: send `initialize` → `notifications/initialized` → `tools/list` → `tools/call` for `gradle_connection_status` and `gradle_get_project_overview` with `GRADLE_PROJECT_DIR` set to a Gradle project (this repo works). Expect `connected: true`, the resolved Gradle version of the connected project (this repo: wrapper **9.9.4**), and project name `gradle-tapi-mcp-server`.
+After `./gradlew :server:jar`, drive the server over stdio: send `initialize` → `notifications/initialized` → `tools/list` → `tools/call` for `gradle_connection_status` and `gradle_get_project_overview` with `GRADLE_PROJECT_DIR` set to a Gradle project (this repo works). Expect `connected: true`, the resolved Gradle version of the connected project (this repo: wrapper **9.9.4**), and project name `gradle-tapi-mcp-server`.
 
-`GradleTapiMcpServerLauncherSmokeTest` runs during `./gradlew build` (jar + initialize smoke). Optional local benchmark: `scripts/measure_startup.py` after `./gradlew jar`.
+`GradleTapiMcpServerLauncherSmokeTest` runs during `./gradlew build` (jar + initialize smoke). Optional local benchmark: `scripts/measure_startup.py` after `./gradlew :server:jar`.
 
-There are no automated MCP integration tests in the repo; unit tests under `src/test/` do not start the MCP server or Gradle daemon.
+There are no automated MCP integration tests in the repo; unit tests under `server/src/test/` do not start the MCP server or Gradle daemon.
 
 ### Services
 

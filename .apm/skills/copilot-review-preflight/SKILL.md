@@ -32,7 +32,7 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 
 ## Quick checklist by change type
 
-### MCP server implementation (`src/main/**`, `src/test/**`)
+### MCP server implementation (`server/src/main/**`, `server/src/test/**`)
 
 - [ ] Entry point classes stay in root `com.example.gradle.mcp`; handlers in feature subpackages
 - [ ] Agent-facing errors use `McpException` + `McpErrorCode`, not ad-hoc `IllegalStateException` messages
@@ -43,7 +43,7 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 - [ ] Kotest for collection/nullable assertions; no `!!` with `assertTrue`/`assertFalse`
 - [ ] Package names use `com.example` — no personal domains in published code
 
-### Build / version catalog (`build.gradle.kts`, `gradle/**`, `settings.gradle.kts`)
+### Build / version catalog (`**/build.gradle.kts`, `gradle/**`, `settings.gradle.kts`)
 
 - [ ] Version catalog in `gradle/libs.versions.toml`; no duplicate version literals
 - [ ] `dependencyResolutionManagement` with `FAIL_ON_PROJECT_REPOS` preserved
@@ -82,7 +82,7 @@ Use as a final pass before requesting review on `nise-nabe/gradle-tapi-mcp-serve
 
 ```markdown
 ## Test plan
-- [ ] `./gradlew test --tests "com.example.gradle.mcp.<area>.<Class>Test"` — <area changed>
+- [ ] `./gradlew :server:test --tests "com.example.gradle.mcp.<area>.<Class>Test"` — <area changed>
 - [ ] `./gradlew build` — full verify (when build scripts or cross-cutting protocol changed)
 ```
 

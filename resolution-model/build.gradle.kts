@@ -1,13 +1,5 @@
 plugins {
-    `java-library`
-}
-
-group = "com.example"
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
-    }
+    id("gradle-tapi-mcp.java-library-conventions")
 }
 
 dependencies {
@@ -18,11 +10,8 @@ testing {
     suites {
         @Suppress("UnstableApiUsage")
         getByName<JvmTestSuite>("test") {
-            useJUnitJupiter(libs.versions.junit.get())
             dependencies {
                 implementation(gradleApi())
-                implementation(platform(libs.kotest.bom))
-                implementation(libs.kotest.assertions.core)
             }
         }
     }
