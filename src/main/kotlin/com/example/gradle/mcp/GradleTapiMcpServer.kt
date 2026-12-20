@@ -134,8 +134,10 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
 /**
  * Builds the per-session project context for an incoming HTTP session. The
  * X-Gradle-Project-Dir request header (sent on the initialize POST by clients
- * that support custom headers) binds the session to a project up front, so
- * tools resolve it as the session default without a `gradle_connect` call.
+ * that support custom headers) seeds the session default project up front.
+ * Tools resolve it as the session default before any `gradle_connect` call,
+ * but no connection is created here: only GRADLE_PROJECT_DIR triggers
+ * startup auto-connect, and operations still need an explicit connect.
  */
 internal fun sessionFromHttpContext(context: RoutingContext): SessionProjectContext {
     val seed = context.call.request.headers[HTTP_PROJECT_DIRECTORY_HEADER]

@@ -66,11 +66,11 @@ Accepted shapes are a separate value (`--project-dir /other`), `=value` (`--proj
 
 `prepareTasks` is checked with the same rules. Tokens after `--` are task names, not options.
 
-These names are the environment and execution options in the [Gradle command-line interface](https://docs.gradle.org/9.9.1/userguide/command_line_interface.html). `gradle.user.home` is the system property in [Build Environment](https://docs.gradle.org/9.9.1/userguide/build_environment.html). Tooling API `ConfigurableLauncher` arguments can override the project directory and Gradle user home configured on the connector ([Javadoc](https://docs.gradle.org/9.9.1/javadoc/org/gradle/tooling/ConfigurableLauncher.html)).
+These names are the environment and execution options in the [Gradle command-line interface](https://docs.gradle.org/9.9.4/userguide/command_line_interface.html). `gradle.user.home` is the system property in [Build Environment](https://docs.gradle.org/9.9.4/userguide/build_environment.html). Tooling API `ConfigurableLauncher` arguments can override the project directory and Gradle user home configured on the connector ([Javadoc](https://docs.gradle.org/9.9.4/javadoc/org/gradle/tooling/ConfigurableLauncher.html)).
 
 ## Daemon JVM arguments
 
-`jvmArguments` on `gradle_run_tasks`, `gradle_run_tests`, and `gradle_get_task_execution_plan` are appended to the Gradle daemon JVM. [ConfigurableLauncher.addJvmArguments](https://docs.gradle.org/9.9.1/javadoc/org/gradle/tooling/ConfigurableLauncher.html) keeps the daemon's existing JVM arguments and appends this list. A different list starts another daemon. The default is an empty list.
+`jvmArguments` on `gradle_run_tasks`, `gradle_run_tests`, and `gradle_get_task_execution_plan` are appended to the Gradle daemon JVM. [ConfigurableLauncher.addJvmArguments](https://docs.gradle.org/9.9.4/javadoc/org/gradle/tooling/ConfigurableLauncher.html) keeps the daemon's existing JVM arguments and appends this list. A different list starts another daemon. The default is an empty list.
 
 The server allowlists the list. A client must not be able to run code in the daemon JVM. Any other token, a blank argument, or an argument that contains a control character is `INVALID_ARGUMENT`, and the message quotes that token. Allowlisted spellings are case-sensitive, matching the [`java` launcher](https://docs.oracle.com/en/java/javase/21/docs/specs/man/java.html) (`-Xmx`, not `-XMX`). Rejected agent options and `JAVA_TOOL_OPTIONS`-style names are matched without regard to case, so a wrapper cannot smuggle them by changing letters.
 
