@@ -7,6 +7,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
@@ -18,8 +19,10 @@ object IndexFormat {
      * v5: occurrence postings gap-encode lines and same-line columns within each document.
      * v6: corpus extraction size limits exclude oversized files; indexes built without
      *     them must rebuild so capped content is consistent.
+     * v7: directory corpus extraction no longer follows symlinks and applies the member
+     *     uncompressed cap; indexes built from escaped or uncapped trees must rebuild.
      */
-    const val VERSION: Int = 6
+    const val VERSION: Int = 7
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 
@@ -661,36 +664,50 @@ object KeepSetFingerprint {
     }
 
     private fun appendFileFingerprint(digest: MessageDigest, file: File) {
+        val canonicalFile =
+            try {
+                file.canonicalFile
+            } catch (error: IOException) {
+                digest.update("missing".toByteArray(Charsets.UTF_8))
+                return
+            }
         val attrs =
             try {
-                Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+                Files.readAttributes(canonicalFile.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
             } catch (error: IOException) {
                 digest.update("missing".toByteArray(Charsets.UTF_8))
                 return
             }
         val buffer = ByteArray(64 * 1024)
         if (attrs.isRegularFile) {
-            appendRegularFileFingerprint(digest, file, attrs.size(), buffer)
+            appendRegularFileFingerprint(digest, canonicalFile, attrs.size(), buffer)
             return
         }
-        digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
+        if (!attrs.isDirectory) {
+            digest.update(canonicalFile.absolutePath.toByteArray(Charsets.UTF_8))
+            return
+        }
+        digest.update(canonicalFile.absolutePath.toByteArray(Charsets.UTF_8))
         digest.update(0)
-        file.walkTopDown()
-            .mapNotNull { child ->
+        val children = ArrayList<Pair<File, BasicFileAttributes>>()
+        Files.walk(canonicalFile.toPath()).use { stream ->
+            val iterator = stream.iterator()
+            while (iterator.hasNext()) {
+                val child = iterator.next()
                 val childAttrs =
                     try {
-                        Files.readAttributes(child.toPath(), BasicFileAttributes::class.java)
+                        Files.readAttributes(child, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
                     } catch (error: IOException) {
                         null
                     }
                 if (childAttrs != null && childAttrs.isRegularFile &&
-                    SourcesJarCorpus.isSourceFile(child.name)
+                    SourcesJarCorpus.isSourceFile(child.fileName?.toString() ?: "")
                 ) {
-                    child to childAttrs
-                } else {
-                    null
+                    children.add(child.toFile() to childAttrs)
                 }
             }
+        }
+        children
             .sortedBy { it.first.absolutePath }
             .forEach { (child, childAttrs) ->
                 appendRegularFileFingerprint(digest, child, childAttrs.size(), buffer)
@@ -708,7 +725,7 @@ object KeepSetFingerprint {
         digest.update(size.toString().toByteArray(Charsets.UTF_8))
         digest.update(0)
         try {
-            Files.newInputStream(file.toPath()).use { input ->
+            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break
