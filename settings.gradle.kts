@@ -1,6 +1,7 @@
 rootProject.name = "gradle-tapi-mcp-server"
 
 pluginManagement {
+    includeBuild("build-logic")
     repositories {
         gradlePluginPortal {
             content {

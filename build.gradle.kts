@@ -1,17 +1,10 @@
 plugins {
-    alias(libs.plugins.kotlin.jvm)
+    id("gradle-tapi-mcp.kotlin-conventions")
     alias(libs.plugins.kotlin.serialization)
     application
 }
 
-group = "com.example"
 version = "0.18.1"
-
-java {
-    toolchain {
-        languageVersion = JavaLanguageVersion.of(17)
-    }
-}
 
 val resolutionModelEmbed = configurations.create("resolutionModelEmbed") {
     isCanBeConsumed = false
@@ -56,10 +49,7 @@ testing {
     suites {
         @Suppress("UnstableApiUsage")
         getByName<JvmTestSuite>("test") {
-            useJUnitJupiter(libs.versions.junit.get())
             dependencies {
-                implementation(platform(libs.kotest.bom))
-                implementation(libs.kotest.assertions.core)
                 implementation(libs.groovy)
                 implementation(libs.groovy.json)
             }
