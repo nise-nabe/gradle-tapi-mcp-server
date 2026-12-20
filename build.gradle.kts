@@ -16,6 +16,13 @@ java {
 val resolutionModelEmbed = configurations.create("resolutionModelEmbed") {
     isCanBeConsumed = false
     isCanBeResolved = true
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements.JAR))
+        attribute(Bundling.BUNDLING_ATTRIBUTE, objects.named(Bundling.EXTERNAL))
+        attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 17)
+    }
 }
 
 dependencies {
@@ -31,7 +38,7 @@ dependencies {
     implementation(project(":dependency-sources-mcp"))
     implementation(project(":resolution-model"))
     runtimeOnly(libs.slf4j.simple)
-    resolutionModelEmbed(project(path = ":resolution-model", configuration = "runtimeElements"))
+    resolutionModelEmbed(project(":resolution-model"))
 }
 
 tasks.processResources {
