@@ -6,6 +6,13 @@ The server speaks **stdio** by default (subprocess per MCP client). To serve MCP
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
 instead:
 
+> **Warning:** Streamable HTTP does not authenticate or authorize clients. Anyone who can
+> reach the endpoint can call every registered tool and read every registered resource. By
+> default this includes running arbitrary Gradle tasks (and therefore project code),
+> cancelling builds, and reading project information. Keep the server on loopback unless
+> remote access is explicitly required and protected by an authenticating reverse proxy.
+> `--allowed-hosts` and `--allowed-origins` are DNS-rebinding protections, not authentication.
+
 ```bash
 java -jar gradle-tapi-mcp-server-0.18.1.jar \
   --transport=streamable-http --host=127.0.0.1 --port=8080 --path=/mcp
@@ -58,11 +65,14 @@ its own **project context**:
   `initialize` request to bind a project before the first `gradle_connect`.
 - A session only sees the projects it knows (its workspace plus projects it connected):
   `gradle_connection_status` lists only them, and `gradle_list_builds`, `gradle_get_build_status`,
-  and `gradle_cancel_build` cannot reach other sessions' projects.
+  and `gradle_cancel_build` are scoped to them. This prevents accidental cross-project routing;
+  it is not an authorization boundary. A client can make another project session-known with
+  `gradle_connect`, so separate HTTP sessions are not isolated tenants.
 - `gradle_disconnect` without arguments releases the session default project only; pass
-  `all: true` to close every connection on the server. A pooled connection is closed once its
-  last session releases it — disconnecting a project shared with another session leaves it
-  running (`retainedByOtherSessions: true`).
+  `all: true` to close every connection on the server, including connections used by other
+  sessions. This is a server-wide administrative operation, not per-session cleanup. A pooled
+  connection is closed once its last session releases it — disconnecting a project shared with
+  another session leaves it running (`retainedByOtherSessions: true`).
 - When a session connects to a project already pooled with different `gradleUserHome` /
   `gradleVersion` / `gradleInstallation`, the existing connection is reused and the response
   reports `reusedExistingConnection: true` with a warning.
