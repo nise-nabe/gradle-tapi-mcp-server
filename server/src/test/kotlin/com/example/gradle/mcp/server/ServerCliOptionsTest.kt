@@ -146,6 +146,29 @@ class ServerCliOptionsTest {
         }
     }
 
+
+    @Test
+    fun `malformed bearer token environment is ignored outside streamable http serving`() {
+        val malformed = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "short")
+
+        ServerCliOptions.parse(emptyArray(), env = malformed).http.bearerToken.shouldBeNull()
+        ServerCliOptions.parse(arrayOf("--help"), env = malformed).showHelp shouldBe true
+        ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--help"),
+            env = malformed,
+        ).showHelp shouldBe true
+    }
+
+    @Test
+    fun `malformed bearer token environment still fails streamable http serving`() {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(
+                arrayOf("--transport=streamable-http"),
+                env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "short"),
+            )
+        }
+    }
+
     @Test
     fun `parses allowed hosts and origins as comma separated lists`() {
         val options = ServerCliOptions.parse(

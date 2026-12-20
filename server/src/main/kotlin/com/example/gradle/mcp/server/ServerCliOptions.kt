@@ -111,7 +111,12 @@ data class ServerCliOptions(
                 }
             }
 
-            val bearerToken = bearerToken(bearerTokenFromCli, bearerTokenCli, env)
+            val servingHttp = transport == McpTransport.STREAMABLE_HTTP && !showHelp
+            val bearerToken = bearerToken(
+                bearerTokenFromCli,
+                bearerTokenCli,
+                if (servingHttp) env else emptyMap(),
+            )
             require(!(allowUnauthenticatedRemote && bearerToken != null)) {
                 "--allow-unauthenticated-remote cannot be combined with --bearer-token or $HTTP_BEARER_TOKEN_ENV"
             }
