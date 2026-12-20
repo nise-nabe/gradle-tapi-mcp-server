@@ -1051,7 +1051,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:9127d8ffaa11ec02624dafe0cbc972f4242d720405e0009d9eee4c7236417e8a
+  content_hash: sha256:52da2ffd70eb1035ec201bda257dcc9c30c32e05f817daeab0400ae4f1ed3917
 - kind: project-relative
   target: copilot
   value: .agents/skills/thermo-nuclear-review
@@ -1147,5 +1147,5 @@ local_deployed_file_hashes:
   .agents/skills/copilot-review-preflight/SKILL.md: sha256:ebb6b5d2abe452fff1f619aa76fdc7acc7df72051c81c97eb8c3513d798648e9
   .agents/skills/gradle-tapi-mcp-server-dev/SKILL.md: sha256:cce9cda1c7332504d81ba96fdb205fc2143fb04708950a772475914569cc3d88
   .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:c54a0fe3ed736d79fe33ae7d28c0f74aaee127eb9fda1e160a63bd9138120d81
-  .agents/skills/release/SKILL.md: sha256:9127d8ffaa11ec02624dafe0cbc972f4242d720405e0009d9eee4c7236417e8a
+  .agents/skills/release/SKILL.md: sha256:52da2ffd70eb1035ec201bda257dcc9c30c32e05f817daeab0400ae4f1ed3917
   .agents/skills/thermo-nuclear-review/SKILL.md: sha256:f5e415eda1521ed818f940b662f2513615791ae91eb20cc59f355248ae74e9c8
