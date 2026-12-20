@@ -126,12 +126,9 @@ class GradleConnectionManager(
      * API operation turns its cancellation into an error.
      */
     fun detach(
-        projectDirectory: File? = null,
+        projectDirectory: File,
         session: SessionProjectContext? = null,
     ): DetachedConnection? {
-        if (projectDirectory == null) {
-            return detachAll().lastOrNull()
-        }
         val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
         var retained = false
         val removed = synchronized(pool) {
@@ -171,6 +168,11 @@ class GradleConnectionManager(
         projectDirectory: File? = null,
         session: SessionProjectContext? = null,
     ): ConnectionInfo? {
+        if (projectDirectory == null) {
+            // disconnectAll closes every detached connection; routing this
+            // through detach() would drop all but the last handle.
+            return disconnectAll().lastOrNull()
+        }
         val detached = detach(projectDirectory, session) ?: return null
         detached.connection?.let { closeQuietly(it) }
         return detached.info
