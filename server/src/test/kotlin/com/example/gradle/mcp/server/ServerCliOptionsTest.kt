@@ -34,10 +34,52 @@ class ServerCliOptionsTest {
                 "--host=0.0.0.0",
                 "--port=9000",
                 "--path=/mcp/v1",
+                "--allow-unauthenticated-remote",
             ),
         )
 
-        options.http shouldBe HttpEndpoint(host = "0.0.0.0", port = 9000, path = "/mcp/v1")
+        options.http shouldBe HttpEndpoint(
+            host = "0.0.0.0",
+            port = 9000,
+            path = "/mcp/v1",
+            allowUnauthenticatedRemote = true,
+        )
+    }
+
+    @Test
+    fun `streamable http rejects non-loopback host without explicit opt-in`() {
+        val error = shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(
+                arrayOf("--transport=streamable-http", "--host=0.0.0.0"),
+            )
+        }
+
+        error.message shouldContain "--allow-unauthenticated-remote"
+    }
+
+    @Test
+    fun `streamable http accepts loopback host without explicit opt-in`() {
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--host=127.0.0.1"),
+        )
+
+        options.http.allowUnauthenticatedRemote shouldBe false
+    }
+
+    @Test
+    fun `non-loopback http endpoint is allowed when transport is stdio`() {
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=stdio", "--host=0.0.0.0"),
+        )
+
+        options.http.host shouldBe "0.0.0.0"
+    }
+
+    @Test
+    fun `unauthenticated remote flag does not take a value`() {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--allow-unauthenticated-remote=true"))
+        }
     }
 
     @Test
@@ -124,9 +166,10 @@ class ServerCliOptionsTest {
     }
 
     @Test
-    fun `usage documents the tools flag`() {
+    fun `usage documents the tools and remote opt-in flags`() {
         ServerCliOptions.USAGE shouldContain "--tools=<list>"
         ServerCliOptions.USAGE shouldContain ServerCliOptions.TOOLS_ENV
+        ServerCliOptions.USAGE shouldContain "--allow-unauthenticated-remote"
     }
 
     @Test

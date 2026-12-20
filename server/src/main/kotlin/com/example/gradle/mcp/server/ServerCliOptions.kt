@@ -17,6 +17,7 @@ data class HttpEndpoint(
     val path: String = "/mcp",
     val allowedHosts: List<String>? = null,
     val allowedOrigins: List<String>? = null,
+    val allowUnauthenticatedRemote: Boolean = false,
 )
 
 data class ServerCliOptions(
@@ -42,6 +43,7 @@ data class ServerCliOptions(
               --path=<path>                        endpoint path for streamable-http (default: /mcp)
               --allowed-hosts=<h1,h2,...>          Host header values allowed by DNS rebinding protection
               --allowed-origins=<o1,o2,...>        Origin header values allowed by DNS rebinding protection
+              --allow-unauthenticated-remote       allow streamable-http on a non-loopback host without authentication
               --tools=<list>                       Comma-separated tool names and/or profiles to register.
                                                    Profiles: all (default), minimal. Overrides $TOOLS_ENV.
               -h, --help                           print this help and exit
@@ -54,6 +56,7 @@ data class ServerCliOptions(
             var path = HttpEndpoint().path
             var allowedHosts: List<String>? = null
             var allowedOrigins: List<String>? = null
+            var allowUnauthenticatedRemote = false
             var showHelp = false
             var toolsFromCli = false
             var toolsCli: String? = null
@@ -69,6 +72,10 @@ data class ServerCliOptions(
                     "--path" -> path = parsePath(value.requireValue(option))
                     "--allowed-hosts" -> allowedHosts = value.requireValue(option).toNameList(option)
                     "--allowed-origins" -> allowedOrigins = value.requireValue(option).toNameList(option)
+                    "--allow-unauthenticated-remote" -> {
+                        require(arg == option) { "--allow-unauthenticated-remote does not take a value" }
+                        allowUnauthenticatedRemote = true
+                    }
                     "--tools" -> {
                         toolsFromCli = true
                         toolsCli = value.requireValue(option)
@@ -77,9 +84,13 @@ data class ServerCliOptions(
                 }
             }
 
+            val http = HttpEndpoint(host, port, path, allowedHosts, allowedOrigins, allowUnauthenticatedRemote)
+            if (transport == McpTransport.STREAMABLE_HTTP) {
+                validateStreamableHttpBind(http)
+            }
             return ServerCliOptions(
                 transport = transport,
-                http = HttpEndpoint(host, port, path, allowedHosts, allowedOrigins),
+                http = http,
                 showHelp = showHelp,
                 toolEntries = toolEntries(toolsFromCli, toolsCli, env),
             )
