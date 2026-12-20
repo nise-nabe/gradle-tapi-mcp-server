@@ -17,7 +17,9 @@ object BuildCacheStatusCollector {
         lastMcpBuild: LastMcpBuildInsight?,
     ): Map<String, Any?> {
         val gradleUserHome = if (options.includeLocalCacheDetails || options.includeDeclaredProperties) {
-            connection.getModel(BuildEnvironment::class.java).gradle.gradleUserHome
+            connection.model(BuildEnvironment::class.java).also {
+                com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(it)
+            }.get().gradle.gradleUserHome
         } else {
             null
         }
@@ -145,6 +147,7 @@ object BuildCacheStatusCollector {
             val launcher = connection.newBuild()
                 .forTasks("properties")
                 .addArguments("-q", "--configuration-cache")
+            com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(launcher)
             streams.applyTo(launcher)
             launcher.run()
             mapOf(

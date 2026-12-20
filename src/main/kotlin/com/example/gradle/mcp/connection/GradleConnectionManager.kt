@@ -602,7 +602,11 @@ class GradleConnectionManager(
 
         private fun loadEnvironmentSnapshot(connection: ProjectConnection): BuildEnvironmentSnapshot? =
             try {
-                buildEnvironmentSnapshotFrom(connection.getModel(BuildEnvironment::class.java))
+                buildEnvironmentSnapshotFrom(
+                    connection.model(BuildEnvironment::class.java).also {
+                        com.example.gradle.mcp.protocol.ToolingCancellation.applyTo(it)
+                    }.get(),
+                )
             } catch (exception: Exception) {
                 if (exception is InterruptedException) {
                     Thread.currentThread().interrupt()
