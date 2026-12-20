@@ -78,6 +78,12 @@ class GradleConnectionManager(
                     closeQuietly(newConnection)
                     return ConnectionInfo(projectDir.path, "disconnected")
                 }
+                // Connect runs outside the pool lock. If that session was released
+                // during the window, do not pool a connection nobody can hold.
+                if (holder != null && holder.isReleased) {
+                    closeQuietly(newConnection)
+                    return ConnectionInfo(projectDir.path, "disconnected")
+                }
                 pool.putIfAbsent(key, newPooled)?.let { existing ->
                     closeQuietly(newConnection)
                     holder?.let { registerHolderLocked(key, it) }

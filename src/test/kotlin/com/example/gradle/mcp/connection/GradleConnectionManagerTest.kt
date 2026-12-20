@@ -764,6 +764,50 @@ class GradleConnectionManagerTest {
     }
 
     @Test
+    fun `releaseSession during in-flight connect does not leave the connection pooled`(
+        @TempDir project: File,
+    ) {
+        val connectStarted = CountDownLatch(1)
+        val allowConnect = CountDownLatch(1)
+        val closeCount = AtomicInteger(0)
+        val connection = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                if (method.name == "close") {
+                    closeCount.incrementAndGet()
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        val manager = GradleConnectionManager { _, _, _ ->
+            connectStarted.countDown()
+            allowConnect.await(5, TimeUnit.SECONDS)
+            connection to null
+        }
+        val closingSession = SessionProjectContext(workspaceProject = null)
+        val resultRef = AtomicReference<ConnectionInfo>()
+        val connectThread = Thread {
+            resultRef.set(
+                manager.ensureConnected(
+                    ConnectionConfig(projectDirectory = project.path),
+                    holder = closingSession,
+                ),
+            )
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectStarted.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        manager.releaseSession(closingSession)
+        allowConnect.countDown()
+        connectThread.join(5_000)
+
+        resultRef.get().shouldNotBeNull().state shouldBe "disconnected"
+        manager.isConnected(project).shouldBeFalse()
+        closeCount.get() shouldBe 1
+    }
+
+    @Test
     fun `releaseSession splits close preparation and blocking completion across the project lock`(
         @TempDir project: File,
     ) {
