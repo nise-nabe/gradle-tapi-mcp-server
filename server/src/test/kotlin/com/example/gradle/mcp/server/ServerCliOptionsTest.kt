@@ -5,6 +5,8 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class ServerCliOptionsTest {
     @Test
@@ -227,6 +229,34 @@ class ServerCliOptionsTest {
         options.toolEntries shouldBe listOf("minimal")
     }
 
+
+    @Test
+    fun `parses repeated allowed project roots and server-wide disconnect opt-in`(@TempDir tempDir: File) {
+        val rootA = File(tempDir, "root-a").also { it.mkdirs() }
+        val rootB = File(tempDir, "root-b").also { it.mkdirs() }
+
+        val options = ServerCliOptions.parse(
+            arrayOf(
+                "--allowed-project-root=${rootA.path}",
+                "--allowed-project-root=${rootB.path}",
+                "--allow-server-wide-disconnect",
+            ),
+        )
+
+        options.allowedProjectRoots shouldBe listOf(rootA.canonicalFile, rootB.canonicalFile)
+        options.allowServerWideDisconnect shouldBe true
+    }
+
+    @Test
+    fun `rejects missing allowed project root and values on server-wide disconnect flag`(@TempDir tempDir: File) {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--allowed-project-root=${File(tempDir, "missing").path}"))
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--allow-server-wide-disconnect=true"))
+        }
+    }
+
     @Test
     fun `usage documents the tools and streamable http security flags`() {
         ServerCliOptions.USAGE shouldContain "--tools=<list>"
@@ -234,6 +264,8 @@ class ServerCliOptionsTest {
         ServerCliOptions.USAGE shouldContain "--allow-unauthenticated-remote"
         ServerCliOptions.USAGE shouldContain "--bearer-token=<token>"
         ServerCliOptions.USAGE shouldContain ServerCliOptions.HTTP_BEARER_TOKEN_ENV
+        ServerCliOptions.USAGE shouldContain "--allowed-project-root=<path>"
+        ServerCliOptions.USAGE shouldContain "--allow-server-wide-disconnect"
     }
 
     @Test

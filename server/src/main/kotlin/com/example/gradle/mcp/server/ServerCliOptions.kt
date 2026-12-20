@@ -1,5 +1,7 @@
 package com.example.gradle.mcp.server
 
+import java.io.File
+
 /**
  * Command-line options for the MCP server process.
  *
@@ -30,6 +32,10 @@ data class ServerCliOptions(
      * An empty list is present and fails at startup.
      */
     val toolEntries: List<String>? = null,
+    /** Canonical project roots clients may use; null leaves project selection unrestricted. */
+    val allowedProjectRoots: List<File>? = null,
+    /** Permits streamable-HTTP sessions to close every server connection with gradle_disconnect(all=true). */
+    val allowServerWideDisconnect: Boolean = false,
 ) {
     companion object {
         const val TOOLS_ENV: String = "GRADLE_TAPI_TOOLS"
@@ -49,6 +55,9 @@ data class ServerCliOptions(
               --bearer-token=<token>               require Authorization: Bearer <token> for streamable-http.
                                                    Overrides $HTTP_BEARER_TOKEN_ENV; use the environment
                                                    variable to avoid exposing the token in the process list.
+              --allowed-project-root=<path>        Restrict all project access to this root or its children.
+                                                   Repeatable; applies to every transport.
+              --allow-server-wide-disconnect       Let streamable-http sessions use gradle_disconnect(all=true)
               --tools=<list>                       Comma-separated tool names and/or profiles to register.
                                                    Profiles: all (default), minimal. Overrides $TOOLS_ENV.
               -h, --help                           print this help and exit
@@ -67,6 +76,8 @@ data class ServerCliOptions(
             var showHelp = false
             var toolsFromCli = false
             var toolsCli: String? = null
+            val allowedProjectRoots = mutableListOf<File>()
+            var allowServerWideDisconnect = false
 
             for (arg in args) {
                 val option = arg.substringBefore('=')
@@ -82,6 +93,11 @@ data class ServerCliOptions(
                     "--allow-unauthenticated-remote" -> {
                         require(arg == option) { "--allow-unauthenticated-remote does not take a value" }
                         allowUnauthenticatedRemote = true
+                    }
+                    "--allowed-project-root" -> allowedProjectRoots += parseProjectRoot(value.requireValue(option))
+                    "--allow-server-wide-disconnect" -> {
+                        require(arg == option) { "--allow-server-wide-disconnect does not take a value" }
+                        allowServerWideDisconnect = true
                     }
                     "--bearer-token" -> {
                         bearerTokenFromCli = true
@@ -116,6 +132,10 @@ data class ServerCliOptions(
                 http = http,
                 showHelp = showHelp,
                 toolEntries = toolEntries(toolsFromCli, toolsCli, env),
+                allowedProjectRoots = allowedProjectRoots
+                    .distinctBy { it.absolutePath }
+                    .ifEmpty { null },
+                allowServerWideDisconnect = allowServerWideDisconnect,
             )
         }
 
@@ -166,6 +186,12 @@ data class ServerCliOptions(
         private fun parsePath(value: String): String {
             require(value.startsWith("/")) { "--path must start with '/': $value" }
             return value
+        }
+
+        private fun parseProjectRoot(value: String): File {
+            val directory = File(value).absoluteFile
+            require(directory.isDirectory) { "--allowed-project-root is not a directory: $value" }
+            return directory.canonicalFile
         }
 
         private fun String.requireValue(option: String): String =

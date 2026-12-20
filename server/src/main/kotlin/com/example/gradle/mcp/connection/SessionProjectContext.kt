@@ -23,6 +23,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 class SessionProjectContext(
     workspaceProject: File? = ProjectDirectoryResolver.workspaceFromEnvironment(),
     seedProjectDirectories: List<File> = emptyList(),
+    private val projectAccessPolicy: ProjectAccessPolicy = ProjectAccessPolicy.UNRESTRICTED,
+    internal val allowServerWideDisconnect: Boolean = true,
 ) {
     private val lock = Any()
     private val released = AtomicBoolean(false)
@@ -45,8 +47,10 @@ class SessionProjectContext(
     private var defaultKey: String? = null
 
     init {
+        workspace?.let(projectAccessPolicy::requireAllowed)
         workspace?.let { defaultKey = ProjectDirectoryResolver.canonicalKey(it) }
         seedProjectDirectories.forEach { directory ->
+            projectAccessPolicy.requireAllowed(directory)
             val canonical = ProjectDirectoryResolver.bestEffortCanonical(directory)
             val key = ProjectDirectoryResolver.canonicalKey(canonical)
             held[key] = canonical
@@ -80,7 +84,11 @@ class SessionProjectContext(
             .distinctBy { ProjectDirectoryResolver.canonicalKey(it) }
     }
 
+    fun requireProjectAllowed(directory: File): File =
+        projectAccessPolicy.requireAllowed(directory)
+
     fun onConnected(directory: File): Unit = synchronized(lock) {
+        projectAccessPolicy.requireAllowed(directory)
         val canonical = ProjectDirectoryResolver.bestEffortCanonical(directory)
         val key = ProjectDirectoryResolver.canonicalKey(canonical)
         held[key] = canonical

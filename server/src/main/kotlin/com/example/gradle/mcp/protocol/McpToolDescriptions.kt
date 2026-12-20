@@ -12,7 +12,7 @@ internal object McpToolDescriptions {
 
     const val DISCONNECT =
         "Release a project connection. Omit projectDirectory for the session default; all=true " +
-            "closes every connection server-wide. Shared connections close on last release; " +
+            "closes every connection server-wide when the server permits it. Shared connections close on last release; " +
             "running builds are cancelled."
 
     const val BUILD_ENVIRONMENT =

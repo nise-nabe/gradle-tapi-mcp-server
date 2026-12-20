@@ -4,6 +4,7 @@ import com.example.gradle.mcp.build.BuildExecutionManager
 import com.example.gradle.mcp.build.registerBuildTools
 import com.example.gradle.mcp.cache.registerCacheTools
 import com.example.gradle.mcp.connection.GradleConnectionManager
+import com.example.gradle.mcp.connection.ProjectAccessPolicy
 import com.example.gradle.mcp.connection.ProjectDirectoryResolver
 import com.example.gradle.mcp.connection.SessionProjectContext
 import com.example.gradle.mcp.connection.registerConnectionTools
@@ -49,6 +50,9 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicBoolean
 
 fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
+    val projectAccessPolicy = ProjectAccessPolicy.fromDirectories(options.allowedProjectRoots)
+    ProjectDirectoryResolver.workspaceFromEnvironment()?.let(projectAccessPolicy::requireAllowed)
+
     val connectionManager = GradleConnectionManager()
     val buildExecutionManager = BuildExecutionManager(connectionManager)
     val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -94,7 +98,7 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
                     expectedDisconnectAllEpoch = autoConnectEpoch,
                 )
             }
-            serveStdio(runtime, serverScope, ::shutdownRuntime, protocolOut, toolSelection)
+            serveStdio(runtime, serverScope, ::shutdownRuntime, protocolOut, toolSelection, projectAccessPolicy)
         }
         McpTransport.STREAMABLE_HTTP -> {
             val autoConnectEpoch = connectionManager.currentDisconnectAllEpoch()
@@ -110,7 +114,11 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
                     // since the previous session. Reconnecting with the new
                     // session as holder keeps the ambient default available
                     // even when teardown wins the handoff race.
-                    val session = sessionFromHttpContext(context)
+                    val session = sessionFromHttpContext(
+                        context = context,
+                        projectAccessPolicy = projectAccessPolicy,
+                        allowServerWideDisconnect = options.allowServerWideDisconnect,
+                    )
                     val sessionAutoConnectEpoch = connectionManager.currentDisconnectAllEpoch()
                     serverScope.launch(Dispatchers.IO) {
                         connectionManager.tryAutoConnectFromEnvironment(
@@ -140,12 +148,18 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
  * but no connection is created here: only GRADLE_PROJECT_DIR triggers
  * startup auto-connect, and operations still need an explicit connect.
  */
-internal fun sessionFromHttpContext(context: RoutingContext): SessionProjectContext {
+internal fun sessionFromHttpContext(
+    context: RoutingContext,
+    projectAccessPolicy: ProjectAccessPolicy = ProjectAccessPolicy.UNRESTRICTED,
+    allowServerWideDisconnect: Boolean = true,
+): SessionProjectContext {
     val seed = context.call.request.headers[HTTP_PROJECT_DIRECTORY_HEADER]
         ?.takeIf { it.isNotBlank() }
         ?.let { ProjectDirectoryResolver.bestEffortDirectory(it.trim()) }
     return SessionProjectContext(
         seedProjectDirectories = listOfNotNull(seed),
+        projectAccessPolicy = projectAccessPolicy,
+        allowServerWideDisconnect = allowServerWideDisconnect,
     )
 }
 
@@ -273,11 +287,13 @@ private fun serveStdio(
     shutdownRuntime: suspend () -> Unit,
     protocolOut: PrintStream,
     toolSelection: ToolSelection?,
+    projectAccessPolicy: ProjectAccessPolicy = ProjectAccessPolicy.UNRESTRICTED,
 ) {
     val transportClosed = CountDownLatch(1)
     val server = createGradleTapiServer(
         runtime,
         serverScope,
+        session = SessionProjectContext(projectAccessPolicy = projectAccessPolicy),
         toolSelection = toolSelection,
     )
     val transport = StdioServerTransport(
