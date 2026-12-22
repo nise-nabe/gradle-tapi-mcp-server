@@ -14,7 +14,7 @@ instead:
 > `--allowed-hosts` and `--allowed-origins` are DNS-rebinding protections, not authentication.
 
 ```bash
-java -jar gradle-tapi-mcp-server-0.18.2.jar \
+java -jar gradle-tapi-mcp-server-0.18.3.jar \
   --transport=streamable-http --host=127.0.0.1 --port=8080 --path=/mcp
 ```
 

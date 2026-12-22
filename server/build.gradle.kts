@@ -4,7 +4,7 @@ plugins {
     application
 }
 
-version = "0.18.2"
+version = "0.18.3"
 
 val resolutionModelEmbed = configurations.create("resolutionModelEmbed") {
     isCanBeConsumed = false
