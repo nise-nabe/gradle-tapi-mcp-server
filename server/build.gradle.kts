@@ -102,6 +102,7 @@ tasks.named<Test>("test") {
     filter {
         excludeTestsMatching("com.example.gradle.mcp.GradleTapiMcpServerLauncherSmokeTest")
         excludeTestsMatching("com.example.gradle.mcp.build.TestRetryGradleIntegrationTest")
+        excludeTestsMatching("com.example.gradle.mcp.model.resolution.DependencyResolutionGradleIntegrationTest")
     }
 }
 
@@ -114,6 +115,19 @@ val testRetryIntegrationTest = tasks.register<Test>("testRetryIntegrationTest") 
     useJUnitPlatform()
     filter {
         includeTestsMatching("com.example.gradle.mcp.build.TestRetryGradleIntegrationTest")
+    }
+    dependsOn(tasks.named("testClasses"))
+}
+
+val dependencyResolutionIntegrationTest = tasks.register<Test>("dependencyResolutionIntegrationTest") {
+    description = "Runs the dependency-resolution Tooling API integration test."
+    group = "verification"
+    val testSuite = testing.suites.getByName<JvmTestSuite>("test")
+    testClassesDirs = testSuite.sources.output.classesDirs
+    classpath = files(testSuite.sources.runtimeClasspath)
+    useJUnitPlatform()
+    filter {
+        includeTestsMatching("com.example.gradle.mcp.model.resolution.DependencyResolutionGradleIntegrationTest")
     }
     dependsOn(tasks.named("testClasses"))
 }
@@ -138,5 +152,6 @@ val launcherSmokeTest = tasks.register<Test>("launcherSmokeTest") {
 tasks.check {
     dependsOn(launcherSmokeTest)
     dependsOn(testRetryIntegrationTest)
+    dependsOn(dependencyResolutionIntegrationTest)
 }
 
