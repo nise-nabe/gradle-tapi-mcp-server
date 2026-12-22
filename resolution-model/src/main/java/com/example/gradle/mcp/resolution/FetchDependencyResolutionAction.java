@@ -63,9 +63,13 @@ public final class FetchDependencyResolutionAction
         if (targetPath == null) {
             targetPath = ":";
         }
+        String requestedPath = targetPath;
+        if (!targetPath.startsWith(":")) {
+            targetPath = ":" + targetPath;
+        }
         BasicGradleProject target = findProjectByPath(controller.getBuildModel(), targetPath);
         if (target == null) {
-            throw new IllegalArgumentException("Unknown projectPath: " + targetPath);
+            throw new IllegalArgumentException("Unknown projectPath: " + requestedPath);
         }
         return controller.getModel(
                 target,

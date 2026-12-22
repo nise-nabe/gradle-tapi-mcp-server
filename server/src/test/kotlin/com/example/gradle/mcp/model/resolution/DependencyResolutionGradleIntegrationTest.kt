@@ -34,7 +34,7 @@ class DependencyResolutionGradleIntegrationTest {
                 val model = fetchDependencyResolution(
                     connection,
                     DependencyResolutionQuery(
-                        projectPath = ":sub-a",
+                        projectPath = "sub-a",
                         configuration = "runtimeClasspath",
                         dependency = null,
                         maxDependencies = 0,
