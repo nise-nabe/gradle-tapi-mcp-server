@@ -3,11 +3,14 @@ package com.example.gradle.mcp.resolution;
 import org.gradle.api.Project;
 import org.gradle.api.artifacts.Configuration;
 import org.gradle.api.artifacts.result.ResolutionResult;
+import org.gradle.api.internal.project.ProjectInternal;
 import org.gradle.tooling.provider.model.ParameterizedToolingModelBuilder;
+import org.gradle.util.GradleVersion;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 final class McpDependencyResolutionModelBuilder
         implements ParameterizedToolingModelBuilder<McpDependencyResolutionParams> {
@@ -44,15 +47,17 @@ final class McpDependencyResolutionModelBuilder
             );
         }
         Configuration configuration = findResolvableConfiguration(target, configurationName);
-        ResolutionResult resolutionResult = configuration.getIncoming().getResolutionResult();
-        return ResolutionResultMapper.map(
-                target.getPath(),
-                configuration.getName(),
-                parameter.getDependency(),
-                resolutionResult,
-                parameter.getMaxDependencies(),
-                parameter.getMaxComponents()
-        );
+        return withProjectLock(target, () -> {
+            ResolutionResult resolutionResult = configuration.getIncoming().getResolutionResult();
+            return ResolutionResultMapper.map(
+                    target.getPath(),
+                    configuration.getName(),
+                    parameter.getDependency(),
+                    resolutionResult,
+                    parameter.getMaxDependencies(),
+                    parameter.getMaxComponents()
+            );
+        });
     }
 
     static DefaultMcpDependencyResolution catalog(
@@ -74,6 +79,25 @@ final class McpDependencyResolutionModelBuilder
                 slice.truncated,
                 slice.totalCount
         );
+    }
+
+    private static <T> T withProjectLock(Project target, Supplier<T> action) {
+        // Gradle 9 requires the owning project's exclusive lock when a model resolves a
+        // configuration outside task execution. Older releases do not enforce that lock,
+        // and some do not expose ProjectInternal.getOwner().
+        if (requiresProjectLock(target) && target instanceof ProjectInternal projectInternal) {
+            return projectInternal.getOwner().fromMutableState(project -> action.get());
+        }
+        return action.get();
+    }
+
+    private static boolean requiresProjectLock(Project target) {
+        try {
+            GradleVersion version = GradleVersion.version(target.getGradle().getGradleVersion()).getBaseVersion();
+            return version.compareTo(GradleVersion.version("9.0")) >= 0;
+        } catch (RuntimeException exception) {
+            return true;
+        }
     }
 
     private static Project resolveProject(Project project, String projectPath) {
