@@ -36,18 +36,18 @@ final class McpDependencyResolutionModelBuilder
     @Override
     public Object buildAll(String modelName, McpDependencyResolutionParams parameter, Project project) {
         Objects.requireNonNull(parameter, "parameter");
-        Project target = resolveProject(project, parameter.getProjectPath());
+        Project target = project;
         String configurationName = trimToNull(parameter.getConfiguration());
-        if (configurationName == null) {
-            return catalog(
-                    target,
-                    parameter.getIncludeAttributes(),
-                    parameter.getIncludeOutgoingVariants(),
-                    parameter.getMaxConfigurations()
-            );
-        }
-        Configuration configuration = findResolvableConfiguration(target, configurationName);
         return withProjectLock(target, () -> {
+            if (configurationName == null) {
+                return catalog(
+                        target,
+                        parameter.getIncludeAttributes(),
+                        parameter.getIncludeOutgoingVariants(),
+                        parameter.getMaxConfigurations()
+                );
+            }
+            Configuration configuration = findResolvableConfiguration(target, configurationName);
             ResolutionResult resolutionResult = configuration.getIncoming().getResolutionResult();
             return ResolutionResultMapper.map(
                     target.getPath(),
@@ -82,34 +82,22 @@ final class McpDependencyResolutionModelBuilder
     }
 
     private static <T> T withProjectLock(Project target, Supplier<T> action) {
-        // Gradle 9 requires the owning project's exclusive lock when a model resolves a
-        // configuration outside task execution. Older releases do not enforce that lock,
-        // and some do not expose ProjectInternal.getOwner().
-        if (requiresProjectLock(target) && target instanceof ProjectInternal projectInternal) {
+        // Gradle 9 requires the owning project's exclusive lock when a model accesses
+        // mutable project state outside task execution. Configuration resolution is one
+        // enforced case, but catalog and error-reporting reads use the same live state.
+        // Older releases do not enforce that lock, and some do not expose ProjectInternal.getOwner().
+        if (requiresProjectLock() && target instanceof ProjectInternal projectInternal) {
             return projectInternal.getOwner().fromMutableState(project -> action.get());
         }
         return action.get();
     }
 
-    private static boolean requiresProjectLock(Project target) {
+    private static boolean requiresProjectLock() {
         try {
-            GradleVersion version = GradleVersion.version(target.getGradle().getGradleVersion()).getBaseVersion();
-            return version.compareTo(GradleVersion.version("9.0")) >= 0;
+            return GradleVersion.current().getBaseVersion().compareTo(GradleVersion.version("9.0")) >= 0;
         } catch (RuntimeException exception) {
             return true;
         }
-    }
-
-    private static Project resolveProject(Project project, String projectPath) {
-        if (projectPath == null || projectPath.isBlank() || ":".equals(projectPath.trim())) {
-            return project.getRootProject();
-        }
-        String path = projectPath.trim();
-        Project found = project.getRootProject().findProject(path);
-        if (found == null) {
-            throw new IllegalArgumentException("Unknown projectPath: " + path);
-        }
-        return found;
     }
 
     private static Configuration findResolvableConfiguration(Project project, String configurationName) {

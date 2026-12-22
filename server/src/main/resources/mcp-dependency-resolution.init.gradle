@@ -4,6 +4,19 @@ initscript {
     }
 }
 
-gradle.rootProject {
-    apply plugin: com.example.gradle.mcp.resolution.McpDependencyResolutionPlugin
+def applyResolutionModel = { project ->
+    project.apply plugin: com.example.gradle.mcp.resolution.McpDependencyResolutionPlugin
+}
+
+def gradleLifecycle = null
+try {
+    gradleLifecycle = gradle.lifecycle
+} catch (MissingPropertyException ignored) {
+    // GradleLifecycle was added in Gradle 8.8.
+}
+
+if (gradleLifecycle != null) {
+    gradleLifecycle.beforeProject(applyResolutionModel)
+} else {
+    gradle.beforeProject(applyResolutionModel)
 }

@@ -20,8 +20,6 @@ public class McpDependencyResolutionPlugin implements Plugin<Project> {
 
     @Override
     public void apply(Project project) {
-        if (project.getParent() == null) {
-            registry.register(new McpDependencyResolutionModelBuilder());
-        }
+        registry.register(new McpDependencyResolutionModelBuilder());
     }
 }
