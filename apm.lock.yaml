@@ -10,11 +10,11 @@ dependencies:
   package_type: agent_plugin
   source: local
   local_path: ./plugins/gradle-tapi-mcp
-  content_hash: sha256:ea89cdaf2d765367c0c4308cb61e0102b31639092d3409bb5b42f4cd8ebb3e52
+  content_hash: sha256:283becc9955f485e4bb140c3aef3828dd0cc74d75532bff34641bef0497e442f
   native_plugin:
     name: gradle-tapi-mcp
     root: .agents/plugins/gradle-tapi-mcp
-    fingerprint: sha256:477adf545856e85d6d230caf77f2ae0fa522c3a3b17b919586e45f8f32b7c9f6
+    fingerprint: sha256:6dc68fab59c65d564e9e5e6bea522c283370156613ab157c114669c54c340ac6
     marketplace:
       name: apm-p-8ed7f935
       path: ./.agents/plugins
@@ -925,7 +925,7 @@ deployments:
   owners:
   - .
   active_owner: .
-  content_hash: sha256:0dd466fa8f7f08823b32eeedaecd744716b7bbb682dc6f263b832c95a18e98a0
+  content_hash: sha256:28d92dc93156bc0391f303766f435e0aca36689d140def287fbb61c55dab697d
 - kind: project-relative
   target: copilot
   value: .agents/skills/gradle-wrapper-upgrade
@@ -1146,6 +1146,6 @@ local_deployed_files:
 local_deployed_file_hashes:
   .agents/skills/copilot-review-preflight/SKILL.md: sha256:0557b8e7d4d0bc51d3e89c96e1f5da3a51ae9752474e137625f250c72b00639f
   .agents/skills/gradle-tapi-mcp-server-dev/SKILL.md: sha256:dd04fbe3788b59121ecbd3bc7e17199cc4963cb28d8c1ddd330b59895c046dc5
-  .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:0dd466fa8f7f08823b32eeedaecd744716b7bbb682dc6f263b832c95a18e98a0
+  .agents/skills/gradle-tapi-mcp/SKILL.md: sha256:28d92dc93156bc0391f303766f435e0aca36689d140def287fbb61c55dab697d
   .agents/skills/release/SKILL.md: sha256:ce11a26def365265eef53b5ed416e1578ca937705478c2fa3f6e6dea92fcead8
   .agents/skills/thermo-nuclear-review/SKILL.md: sha256:04b6f329559c22ab2e5148186224fffbfb684318190555dffb4e5b16505de28a
