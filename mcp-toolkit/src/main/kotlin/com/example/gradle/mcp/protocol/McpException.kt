@@ -10,7 +10,7 @@ enum class McpErrorCode {
     INTERNAL_ERROR,
 }
 
-class McpException(
+open class McpException(
     val code: McpErrorCode,
     override val message: String,
     cause: Throwable? = null,

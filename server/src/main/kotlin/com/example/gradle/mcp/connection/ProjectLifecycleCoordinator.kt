@@ -1,6 +1,7 @@
 package com.example.gradle.mcp.connection
 
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
@@ -61,6 +62,7 @@ internal class ProjectLifecycleCoordinator {
     private val lock = ReentrantLock()
     private val drained = lock.newCondition()
     private val closeMutex = Any()
+    private val projectCloseMutexes = ConcurrentHashMap<String, Any>()
     private val projectStates = mutableMapOf<String, ProjectState>()
     private val activeLeases = mutableMapOf<Long, LeaseInfo>()
     private val pendingCloses = mutableMapOf<CloseTicket, PendingClose>()
@@ -87,11 +89,20 @@ internal class ProjectLifecycleCoordinator {
     }
 
     /**
-     * Serializes destructive close orchestration against other close operations.
-     * Normal operations never acquire this mutex, so waiting for a drain here
-     * cannot block admission except through the lifecycle state itself.
+     * Serializes destructive close orchestration for one scope. Project closes
+     * serialize only with closes of the same project; runtime-wide closes use
+     * the runtime mutex. Normal operations never acquire either mutex, so
+     * waiting for a drain here cannot block admission except through the
+     * lifecycle state itself.
      */
-    fun <T> withCloseLock(block: () -> T): T = synchronized(closeMutex, block)
+    fun <T> withCloseLock(projectDirectory: File? = null, block: () -> T): T {
+        if (projectDirectory == null) {
+            return synchronized(closeMutex, block)
+        }
+        val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
+        val mutex = projectCloseMutexes.getOrPut(key) { Any() }
+        return synchronized(mutex, block)
+    }
 
     /**
      * Try to admit an operation for [projectDirectory]. Returns null while the
@@ -366,7 +377,8 @@ internal class ProjectLifecycleCoordinator {
         keys.forEach { key ->
             val hasActive = activeLeases.values.any { it.projectKey == key }
             val hasPendingProjectClose = pendingCloses.keys.any { it.projectKey == key }
-            if (!hasActive && !hasPendingProjectClose) {
+            val state = projectStates[key] ?: return@forEach
+            if (!hasActive && !hasPendingProjectClose && state.admissionsOpen) {
                 projectStates.remove(key)
             }
         }

@@ -236,7 +236,7 @@ class GradleConnectionManager(
             // through detach() would drop all but the last handle.
             return disconnectAll().lastOrNull()
         }
-        return lifecycleCoordinator.withCloseLock {
+        return lifecycleCoordinator.withCloseLock(projectDirectory) {
             val ticket = lifecycleCoordinator.beginClose(projectDirectory)
             val detached = detach(projectDirectory, session)
             if (detached == null) {
@@ -274,32 +274,13 @@ class GradleConnectionManager(
         closeQuietly(connection)
     }
 
-    /**
-     * Whether [disconnect] on [directory] by [session] would physically close
-     * the pooled connection — i.e. the pool has it and no other session holds
-     * it. Lets callers cancel running builds before the close (like the old
-     * unconditional disconnect) while leaving a shared connection untouched.
-     */
+    /** Whether a connect owned by [session] (or any connect when null) is in flight. */
     fun hasInflightConnect(directory: File, session: SessionProjectContext? = null): Boolean =
         synchronized(inflightConnects) {
             val inflight = inflightConnects[ProjectDirectoryResolver.canonicalKey(directory)]
                 ?: return@synchronized false
             session == null || inflight.holderCounts.containsKey(session) || inflight.holderCounts.containsKey(null)
         }
-
-    fun disconnectWouldClosePool(directory: File, session: SessionProjectContext?): Boolean {
-        val key = ProjectDirectoryResolver.canonicalKey(directory)
-        return synchronized(pool) {
-            if (!pool.containsKey(key)) {
-                return@synchronized false
-            }
-            if (session == null) {
-                return@synchronized true
-            }
-            val holderSet = holders[key]
-            holderSet.isNullOrEmpty() || (holderSet.size == 1 && session in holderSet)
-        }
-    }
 
     /**
      * Drops every hold of [session] (session teardown); pooled connections
@@ -321,7 +302,7 @@ class GradleConnectionManager(
         }
         for (key in candidateKeys) {
             val directory = synchronized(pool) { pool[key]?.projectDirectory } ?: continue
-            lifecycleCoordinator.withCloseLock {
+            lifecycleCoordinator.withCloseLock(directory) {
                 val ticket = lifecycleCoordinator.beginClose(directory)
                 var toClose: ProjectConnection? = null
                 var admissionsResumed = false
@@ -578,6 +559,7 @@ class GradleConnectionManager(
                         gradleVersion = System.getenv("GRADLE_VERSION")?.takeIf { it.isNotBlank() },
                         gradleInstallation = System.getenv("GRADLE_INSTALLATION")?.takeIf { it.isNotBlank() },
                     ),
+                    hooks = ConnectHooks(cancellationTokenSource = GradleConnector.newCancellationTokenSource()),
                     holder = holder,
                 )
             }
@@ -689,11 +671,7 @@ class GradleConnectionManager(
     }
 
     private fun lifecycleUnavailable(projectDirectory: File): McpException =
-        McpException(
-            McpErrorCode.NOT_CONNECTED,
-            "Not connected to Gradle project: ${projectDirectory.path}, or its connection lifecycle is closing. " +
-                "Call gradle_connect after the lifecycle close completes.",
-        )
+        LifecycleAdmissionException(projectDirectory)
 
     private fun borrowConnection(projectDirectory: File): ProjectConnection {
         val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
@@ -819,3 +797,9 @@ class GradleConnectionManager(
             }
     }
 }
+
+internal class LifecycleAdmissionException(projectDirectory: File) : McpException(
+    McpErrorCode.NOT_CONNECTED,
+    "Not connected to Gradle project: ${projectDirectory.path}, or its connection lifecycle is closing. " +
+        "Call gradle_connect after the lifecycle close completes.",
+)

@@ -33,7 +33,7 @@ internal fun closePhysicalConnections(
     detachConnections: () -> List<GradleConnectionManager.DetachedConnection>,
 ): LifecycleCloseExecution {
     val coordinator = connectionManager.lifecycleCoordinator
-    return coordinator.withCloseLock {
+    return coordinator.withCloseLock(projectDirectory) {
         val ticket = if (projectDirectory != null && !terminal) {
             coordinator.beginClose(projectDirectory)
         } else {

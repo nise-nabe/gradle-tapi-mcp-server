@@ -121,41 +121,26 @@ internal fun disconnectProjects(
         val targetDirectory = checkNotNull(singleProjectDirectory) {
             "single-project disconnect requires a resolved projectDirectory"
         }
-        val closeInflightConnect = runtime.connectionManager.hasInflightConnect(targetDirectory, session)
-        val willClose = runtime.connectionManager.disconnectWouldClosePool(targetDirectory, session) ||
-            closeInflightConnect
-        hadActiveBuild = willClose && runtime.buildExecutionManager.hasActiveBuild(targetDirectory)
-        if (!willClose) {
-            val detachedInfo = ProjectLifecycleLock.withProjectLock(targetDirectory) {
-                runtime.connectionManager.detach(targetDirectory, session).also {
-                    session?.onDisconnected(targetDirectory)
-                }
-            }
-            if (detachedInfo == null) {
-                emptyList()
-            } else {
-                listOf(detachedInfo.info)
-            }
+        val activeBuildBeforeDisconnect = runtime.buildExecutionManager.hasActiveBuild(targetDirectory)
+        val execution = closePhysicalConnections(
+            connectionManager = runtime.connectionManager,
+            buildExecutionManager = runtime.buildExecutionManager,
+            projectDirectory = targetDirectory,
+            cancelInFlightConnects = {
+                runtime.connectionManager.hasInflightConnect(targetDirectory, session)
+            },
+            detachConnections = {
+                session?.onDisconnected(targetDirectory)
+                listOfNotNull(runtime.connectionManager.detach(targetDirectory, session))
+            },
+        )
+        closePending = execution.closePending
+        hadActiveBuild = execution.detached.any { it.connection != null } && activeBuildBeforeDisconnect
+        val infos = execution.detached.map { it.info }
+        if (infos.isEmpty() && execution.drainStarted) {
+            listOf(ConnectionInfo(targetDirectory.path, "disconnected"))
         } else {
-            val execution = closePhysicalConnections(
-                connectionManager = runtime.connectionManager,
-                buildExecutionManager = runtime.buildExecutionManager,
-                projectDirectory = targetDirectory,
-                cancelInFlightConnects = {
-                    runtime.connectionManager.hasInflightConnect(targetDirectory, session)
-                },
-                detachConnections = {
-                    session?.onDisconnected(targetDirectory)
-                    listOfNotNull(runtime.connectionManager.detach(targetDirectory, session))
-                },
-            )
-            closePending = execution.closePending
-            val infos = execution.detached.map { it.info }
-            if (infos.isEmpty() && closeInflightConnect) {
-                listOf(ConnectionInfo(targetDirectory.path, "disconnected"))
-            } else {
-                infos
-            }
+            infos
         }
     }
     runtime.buildExecutionManager.wakeQueuedBuilds(projectDirectory)

@@ -2,6 +2,7 @@ package com.example.gradle.mcp.build
 
 import com.example.gradle.mcp.build.persistence.BuildRecordStore
 import com.example.gradle.mcp.connection.GradleConnectionManager
+import com.example.gradle.mcp.connection.LifecycleAdmissionException
 import com.example.gradle.mcp.connection.ProjectDirectoryResolver
 import com.example.gradle.mcp.connection.ProjectLifecycleLock
 import com.example.gradle.mcp.protocol.ToolingCancellation
@@ -176,6 +177,13 @@ internal class BuildRunner(
             // executing task"; the run then fails with a task exception instead of
             // BuildCancelledException, but the build ended because of the cancellation.
             return BuildTerminalOutcome.Cancelled(BuildFailureClassifier.cancellationMessage(exception))
+        }
+        if (exception is LifecycleAdmissionException) {
+            // The build was admitted before lifecycle close fenced new admissions.
+            // A worker that reaches execution only after that fence is part of
+            // the closing generation, not a user-visible connection failure.
+            record?.requestCancellationIfNeeded()
+            return BuildTerminalOutcome.Cancelled("Build cancelled")
         }
         if (isInterruptRelated(exception)) {
             record?.requestCancellationIfNeeded()
