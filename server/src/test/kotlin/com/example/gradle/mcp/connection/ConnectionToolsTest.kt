@@ -27,6 +27,8 @@ import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Proxy
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -90,6 +92,115 @@ class ConnectionToolsTest {
         val payload = disconnectProjects(runtime, testProjectDirectory.absolutePath)
 
         payload.containsKey("warning") shouldBe false
+    }
+
+    @Test
+    fun `disconnect reports closePending while an active connection use drains`(@TempDir project: File) {
+        val connectionManager = GradleConnectionManager()
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        val closeCount = AtomicInteger(0)
+        val connection = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                if (method.name == "close") {
+                    closeCount.incrementAndGet()
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        connectionManager.seedConnectionForTests(connection, project)
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+
+        val useEntered = CountDownLatch(1)
+        val releaseUse = CountDownLatch(1)
+        val useThread = Thread {
+            connectionManager.withConnectionResult(project) {
+                useEntered.countDown()
+                releaseUse.await(5, TimeUnit.SECONDS)
+            }
+        }.apply { isDaemon = true }
+        useThread.start()
+        useEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        val payload = disconnectProjects(runtime, project.absolutePath)
+
+        payload["state"] shouldBe "disconnected"
+        payload["closePending"] shouldBe true
+        closeCount.get() shouldBe 0
+
+        releaseUse.countDown()
+        useThread.join(5_000)
+        closeCount.get() shouldBe 1
+    }
+
+    @Test
+    fun `shared disconnect closes the pooled connection when the last session releases it`(@TempDir project: File) {
+        val connectionManager = GradleConnectionManager()
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        val closeCount = AtomicInteger(0)
+        val connection = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                if (method.name == "close") {
+                    closeCount.incrementAndGet()
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        connectionManager.seedConnectionForTests(connection, project)
+        val sessionA = SessionProjectContext(workspaceProject = null, seedProjectDirectories = listOf(project))
+        val sessionB = SessionProjectContext(workspaceProject = null, seedProjectDirectories = listOf(project))
+        connectionManager.attachHolderIfConnected(project, sessionA).shouldBeTrue()
+        connectionManager.attachHolderIfConnected(project, sessionB).shouldBeTrue()
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+
+        val firstPayload = disconnectProjects(runtime, project.absolutePath, session = sessionA)
+        firstPayload["retainedByOtherSessions"] shouldBe true
+        closeCount.get() shouldBe 0
+
+        val secondPayload = disconnectProjects(runtime, project.absolutePath, session = sessionB)
+
+        secondPayload["state"] shouldBe "disconnected"
+        closeCount.get() shouldBe 1
+        connectionManager.isConnected(project).shouldBeFalse()
+    }
+
+    @Test
+    fun `disconnect cancels a session-owned in-flight connect without a pooled connection`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val connectionManager = GradleConnectionManager { _, _, _ ->
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            seedProjectDirectories = listOf(project),
+        )
+        val cancellationTokenSource = GradleConnector.newCancellationTokenSource()
+
+        val connectThread = Thread {
+            connectionManager.ensureConnected(
+                ConnectionConfig(projectDirectory = project.path),
+                hooks = ConnectHooks(cancellationTokenSource = cancellationTokenSource),
+                holder = session,
+            )
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        val payload = disconnectProjects(runtime, project.absolutePath, session = session)
+
+        payload["state"] shouldBe "disconnected"
+        cancellationTokenSource.token().isCancellationRequested.shouldBeTrue()
+        releaseConnect.countDown()
+        connectThread.join(5_000)
+        connectionManager.isConnected(project).shouldBeFalse()
     }
 
     @Test

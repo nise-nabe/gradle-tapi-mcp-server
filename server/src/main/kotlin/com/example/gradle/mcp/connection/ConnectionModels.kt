@@ -1,19 +1,23 @@
 package com.example.gradle.mcp.connection
 
-import org.gradle.tooling.CancellationToken
+import org.gradle.tooling.CancellationTokenSource
 import org.gradle.tooling.events.ProgressListener
 import java.io.File
 
 /**
  * Optional hooks for a single connect attempt. The Tooling API installs a
  * missing Gradle distribution lazily inside the first model call issued by
- * `gradle_connect`; [cancellationToken] lets a cancelled MCP request abort
- * that download, and [progressListener] receives its FILE_DOWNLOAD events.
+ * `gradle_connect`; [cancellationTokenSource] lets a cancelled MCP request or
+ * lifecycle close abort that download, and [progressListener] receives its
+ * FILE_DOWNLOAD events.
  */
 data class ConnectHooks(
-    val cancellationToken: CancellationToken? = null,
+    val cancellationTokenSource: CancellationTokenSource? = null,
     val progressListener: ProgressListener? = null,
-)
+) {
+    val cancellationToken
+        get() = cancellationTokenSource?.token()
+}
 
 data class ConnectionConfig(
     val projectDirectory: String,

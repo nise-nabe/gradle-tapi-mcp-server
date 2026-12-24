@@ -2,8 +2,10 @@ package com.example.gradle.mcp.build
 
 import com.example.gradle.mcp.build.persistence.BuildRecordStore
 import com.example.gradle.mcp.connection.GradleConnectionManager
+import com.example.gradle.mcp.connection.LifecycleAdmissionException
 import com.example.gradle.mcp.connection.ProjectDirectoryResolver
 import com.example.gradle.mcp.connection.ProjectLifecycleLock
+import com.example.gradle.mcp.protocol.ToolingCancellation
 import org.gradle.tooling.BuildCancelledException
 import org.gradle.tooling.ConfigurableLauncher
 import org.gradle.tooling.ProjectConnection
@@ -52,8 +54,28 @@ internal class BuildRunner(
         notifier: BuildProgressNotifier,
     ) {
         try {
-            connectionManager.withConnectionResult(request.projectDirectory) { connection ->
-                runBuild(record, request, connection, record.streams, record.progressTracker, notifier)
+            while (true) {
+                try {
+                    ToolingCancellation.runWithSource(record.cancellationTokenSource) {
+                        connectionManager.withConnectionResult(request.projectDirectory) { connection ->
+                            runBuild(record, request, connection, record.streams, record.progressTracker, notifier)
+                        }
+                    }
+                    break
+                } catch (exception: LifecycleAdmissionException) {
+                    // A session release can briefly fence admissions and then
+                    // abandon its close when another session keeps the pooled
+                    // connection. A build admitted before that fence belongs to
+                    // the surviving connection generation, so wait for the close
+                    // decision instead of failing it. A real close cancels the
+                    // record before reopening admissions; terminal close never reopens them.
+                    if (record.cancellationRequested ||
+                        !connectionManager.lifecycleCoordinator.awaitAdmissionsOpen(request.projectDirectory) ||
+                        record.cancellationRequested
+                    ) {
+                        throw exception
+                    }
+                }
             }
         } catch (exception: Exception) {
             // The inner catch already finalized and notified on a build
@@ -90,6 +112,17 @@ internal class BuildRunner(
         tracker: BuildProgressTracker,
         notifier: BuildProgressNotifier,
     ) {
+        if (record.cancellationRequested) {
+            val operationLabel = when (request.kind) {
+                BuildKind.TASKS -> "Gradle tasks: ${request.tasks.joinToString()}"
+                BuildKind.PLAN -> "Gradle task execution plan: ${request.tasks.joinToString()}"
+                BuildKind.TESTS -> describeTestOperation(request)
+            }
+            tracker.markStarting(operationLabel)
+            finalizeBuild(record, BuildTerminalOutcome.Cancelled("Build cancelled"))
+            notifier.notifyFinal(tracker)
+            return
+        }
         val effectiveRequest = when (request.kind) {
             BuildKind.TESTS -> resolveTestRunScopeAtExecution(request, record)
             else -> request
@@ -162,6 +195,13 @@ internal class BuildRunner(
             // executing task"; the run then fails with a task exception instead of
             // BuildCancelledException, but the build ended because of the cancellation.
             return BuildTerminalOutcome.Cancelled(BuildFailureClassifier.cancellationMessage(exception))
+        }
+        if (exception is LifecycleAdmissionException) {
+            // The build was admitted before lifecycle close fenced new admissions.
+            // A worker that reaches execution only after that fence is part of
+            // the closing generation, not a user-visible connection failure.
+            record?.requestCancellationIfNeeded()
+            return BuildTerminalOutcome.Cancelled("Build cancelled")
         }
         if (isInterruptRelated(exception)) {
             record?.requestCancellationIfNeeded()
@@ -531,11 +571,13 @@ internal class BuildRunner(
      * finish. The shared executor can only retire when every running build is
      * cancellation-requested, so a disconnected project's cancelled worker
      * must be awaited directly while another project's healthy build keeps
-     * the executor alive.
+     * the executor alive. Only cancellation-requested records are awaited:
+     * replacement-generation builds may already be running and must not delay
+     * the previous connection generation's close.
      */
     fun awaitProjectBuildWorkers(projectDirectory: File?) {
         registry.runningRecords()
-            .filter { it.matchesProject(projectDirectory) }
+            .filter { it.matchesProject(projectDirectory) && it.cancellationRequested }
             .forEach { record ->
                 try {
                     if (!record.workerFinished.await(5, TimeUnit.SECONDS)) {

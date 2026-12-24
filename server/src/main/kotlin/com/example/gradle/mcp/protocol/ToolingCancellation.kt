@@ -18,6 +18,18 @@ internal object ToolingCancellation {
 
     fun hasToken(): Boolean = current.get() != null
 
+    fun currentSource(): org.gradle.tooling.CancellationTokenSource? = current.get()
+
+    fun <T> runWithSource(source: org.gradle.tooling.CancellationTokenSource, block: () -> T): T {
+        val previous = current.get()
+        current.set(source)
+        return try {
+            block()
+        } finally {
+            current.set(previous)
+        }
+    }
+
     fun applyTo(launcher: ConfigurableLauncher<*>) {
         current.get()?.let { launcher.withCancellationToken(it.token()) }
     }

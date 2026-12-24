@@ -17,6 +17,7 @@ import io.kotest.matchers.collections.shouldHaveSize
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -478,6 +479,41 @@ class GradleConnectionManagerTest {
     }
 
     @Test
+    fun `physical close is deferred until an active connection use finishes`() {
+        val closeCount = AtomicInteger(0)
+        val connection = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                if (method.name == "close") {
+                    closeCount.incrementAndGet()
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        manager.seedConnectionForTests(connection)
+
+        val blockEntered = CountDownLatch(1)
+        val releaseBlock = CountDownLatch(1)
+        val useThread = Thread {
+            manager.withConnectionResult {
+                blockEntered.countDown()
+                releaseBlock.await(5, TimeUnit.SECONDS)
+            }
+        }.apply { isDaemon = true }
+        useThread.start()
+        blockEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        manager.disconnect()
+        closeCount.get() shouldBe 0
+
+        releaseBlock.countDown()
+        useThread.join(2_000)
+        useThread.isAlive.shouldBeFalse()
+        closeCount.get() shouldBe 1
+    }
+
+    @Test
     fun `withConnectionResult allows overlapping operations`() {
         manager.seedNoopConnections(File("."))
 
@@ -588,6 +624,168 @@ class GradleConnectionManagerTest {
         resultRef.get().shouldNotBeNull().state shouldBe "disconnected"
         manager.isConnected(project).shouldBeFalse()
         closeCount.get() shouldBe 1
+    }
+
+    @Test
+    fun `project disconnect cancels an in-flight connect and prevents it from pooling`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val manager = GradleConnectionManager { _, _, _ ->
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val cancellationTokenSource = GradleConnector.newCancellationTokenSource()
+        val resultRef = AtomicReference<ConnectionInfo>()
+
+        val connectThread = Thread {
+            resultRef.set(
+                manager.ensureConnected(
+                    ConnectionConfig(projectDirectory = project.path),
+                    hooks = ConnectHooks(cancellationTokenSource = cancellationTokenSource),
+                ),
+            )
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        manager.disconnect(project)
+
+        cancellationTokenSource.token().isCancellationRequested.shouldBeTrue()
+        releaseConnect.countDown()
+        connectThread.join(5_000)
+        resultRef.get().shouldNotBeNull().state shouldBe "disconnected"
+        manager.isConnected(project).shouldBeFalse()
+    }
+
+    @Test
+    fun `disconnectAll cancels an in-flight connect`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val manager = GradleConnectionManager { _, _, _ ->
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val cancellationTokenSource = GradleConnector.newCancellationTokenSource()
+
+        val connectThread = Thread {
+            manager.ensureConnected(
+                ConnectionConfig(projectDirectory = project.path),
+                hooks = ConnectHooks(cancellationTokenSource = cancellationTokenSource),
+            )
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        manager.disconnectAll()
+
+        cancellationTokenSource.token().isCancellationRequested.shouldBeTrue()
+        releaseConnect.countDown()
+        connectThread.join(5_000)
+    }
+
+    @Test
+    fun `disconnect cancels startup auto-connect download`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val hooksRef = AtomicReference<ConnectHooks>()
+        val manager = GradleConnectionManager { _, _, hooks ->
+            hooksRef.set(hooks)
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val connectThread = Thread {
+            manager.tryAutoConnectFromDirectory(project)
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        try {
+            manager.disconnect(project).shouldNotBeNull()
+
+            hooksRef.get().shouldNotBeNull()
+                .cancellationTokenSource.shouldNotBeNull()
+                .token().isCancellationRequested.shouldBeTrue()
+        } finally {
+            releaseConnect.countDown()
+            connectThread.join(5_000)
+        }
+        manager.isConnected(project).shouldBeFalse()
+    }
+
+    @Test
+    fun `disconnect by unrelated session does not cancel an in-flight connect`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val manager = GradleConnectionManager { _, _, _ ->
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val owner = SessionProjectContext(workspaceProject = null)
+        val unrelated = SessionProjectContext(workspaceProject = null)
+        val cancellationTokenSource = GradleConnector.newCancellationTokenSource()
+
+        val connectThread = Thread {
+            manager.ensureConnected(
+                ConnectionConfig(projectDirectory = project.path),
+                hooks = ConnectHooks(cancellationTokenSource = cancellationTokenSource),
+                holder = owner,
+            )
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        manager.disconnect(project, unrelated).shouldBeNull()
+
+        cancellationTokenSource.token().isCancellationRequested.shouldBeFalse()
+        releaseConnect.countDown()
+        connectThread.join(5_000)
+        manager.isConnected(project).shouldBeTrue()
+    }
+
+    @Test
+    fun `a failed concurrent connect does not hide another in-flight connect`(@TempDir project: File) {
+        val firstEntered = CountDownLatch(1)
+        val secondEntered = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val attempts = AtomicInteger(0)
+        val manager = GradleConnectionManager { _, _, _ ->
+            if (attempts.incrementAndGet() == 1) {
+                firstEntered.countDown()
+                releaseFirst.await(5, TimeUnit.SECONDS)
+                throw RuntimeException("first connect failed")
+            }
+            secondEntered.countDown()
+            releaseSecond.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val session = SessionProjectContext(workspaceProject = null)
+
+        val firstThread = Thread {
+            runCatching {
+                manager.ensureConnected(ConnectionConfig(projectDirectory = project.path), holder = session)
+            }
+        }.apply { isDaemon = true }
+        val secondThread = Thread {
+            manager.ensureConnected(ConnectionConfig(projectDirectory = project.path), holder = session)
+        }.apply { isDaemon = true }
+        firstThread.start()
+        firstEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+        secondThread.start()
+        secondEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        releaseFirst.countDown()
+        firstThread.join(5_000)
+
+        manager.hasInflightConnect(project, session).shouldBeTrue()
+
+        releaseSecond.countDown()
+        secondThread.join(5_000)
+        manager.isConnected(project).shouldBeTrue()
     }
 
     @Test
@@ -903,21 +1101,6 @@ class GradleConnectionManagerTest {
         manager.releaseSession(sessionB)
 
         manager.isConnected(project).shouldBeTrue()
-    }
-
-    @Test
-    fun `disconnectWouldClosePool reports shared holds`(@TempDir project: File) {
-        val manager = GradleConnectionManager { _, _, _ -> noopProjectConnection() to null }
-        val sessionA = SessionProjectContext(workspaceProject = null)
-        val sessionB = SessionProjectContext(workspaceProject = null)
-        val config = ConnectionConfig(projectDirectory = project.path)
-        manager.ensureConnected(config, holder = sessionA)
-        manager.ensureConnected(config, holder = sessionB)
-
-        manager.disconnectWouldClosePool(project, sessionA).shouldBeFalse()
-        manager.disconnectWouldClosePool(project, sessionB).shouldBeFalse()
-        manager.disconnect(project, sessionB)
-        manager.disconnectWouldClosePool(project, sessionA).shouldBeTrue()
     }
 
     @Test

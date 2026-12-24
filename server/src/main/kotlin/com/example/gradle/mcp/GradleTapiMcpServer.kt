@@ -7,6 +7,7 @@ import com.example.gradle.mcp.connection.GradleConnectionManager
 import com.example.gradle.mcp.connection.ProjectAccessPolicy
 import com.example.gradle.mcp.connection.ProjectDirectoryResolver
 import com.example.gradle.mcp.connection.SessionProjectContext
+import com.example.gradle.mcp.connection.closePhysicalConnections
 import com.example.gradle.mcp.connection.registerConnectionTools
 import com.example.gradle.mcp.connection.registerJavaRuntimeTools
 import com.example.gradle.mcp.dependency.registerDependencySourceTools
@@ -63,9 +64,16 @@ fun runGradleTapiMcpServer(options: ServerCliOptions = ServerCliOptions()) {
         if (!shutdownOnce.compareAndSet(false, true)) {
             return
         }
-        runCatching { buildExecutionManager.shutdown() }
+        runCatching {
+            closePhysicalConnections(
+                connectionManager = connectionManager,
+                buildExecutionManager = buildExecutionManager,
+                projectDirectory = null,
+                terminal = true,
+                detachConnections = { connectionManager.detachAll() },
+            )
+        }
         runCatching { runtime.shutdownDependencySources() }
-        runCatching { connectionManager.disconnectAll() }
         runCatching { serverScope.cancel() }
     }
 
