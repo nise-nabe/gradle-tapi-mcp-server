@@ -54,6 +54,7 @@ object ProjectDirectoryResolver {
         session: SessionProjectContext? = null,
     ): File {
         val resolved = resolveWithBoundary(args, connectionManager, session) { it }
+        session?.requireProjectAllowed(resolved)
         if (session != null && !session.isKnown(resolved)) {
             throw McpException(
                 McpErrorCode.NOT_CONNECTED,

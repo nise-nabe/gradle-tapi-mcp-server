@@ -5,6 +5,8 @@ import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import java.io.File
 
 class ServerCliOptionsTest {
     @Test
@@ -91,6 +93,82 @@ class ServerCliOptionsTest {
         }
     }
 
+
+    @Test
+    fun `streamable http accepts bearer token on non-loopback host`() {
+        val token = "0123456789abcdef"
+        val options = ServerCliOptions.parse(
+            arrayOf(
+                "--transport=streamable-http",
+                "--host=0.0.0.0",
+                "--bearer-token=$token",
+            ),
+        )
+
+        options.http.bearerToken shouldBe token
+        options.http.allowUnauthenticatedRemote shouldBe false
+    }
+
+    @Test
+    fun `bearer token environment variable is used when the flag is absent`() {
+        val token = "environment-token-123"
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http"),
+            env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to token),
+        )
+
+        options.http.bearerToken shouldBe token
+    }
+
+    @Test
+    fun `bearer token flag overrides the environment variable`() {
+        val cliToken = "cli-token-123456789"
+        val options = ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--bearer-token=$cliToken"),
+            env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "environment-token-123"),
+        )
+
+        options.http.bearerToken shouldBe cliToken
+    }
+
+    @Test
+    fun `rejects bearer token conflicts and weak shapes`() {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(
+                arrayOf("--allow-unauthenticated-remote", "--bearer-token=0123456789abcdef"),
+            )
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--bearer-token=short"))
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--bearer-token=token with spaces"))
+        }
+    }
+
+
+    @Test
+    fun `malformed bearer token environment is ignored outside streamable http serving`() {
+        val malformed = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "short")
+
+        ServerCliOptions.parse(emptyArray(), env = malformed).http.bearerToken.shouldBeNull()
+        ServerCliOptions.parse(arrayOf("--help"), env = malformed).showHelp shouldBe true
+        ServerCliOptions.parse(
+            arrayOf("--transport=streamable-http", "--help"),
+            env = malformed,
+        ).showHelp shouldBe true
+    }
+
+    @Test
+    fun `malformed bearer token environment still fails streamable http serving`() {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(
+                arrayOf("--transport=streamable-http"),
+                env = mapOf(ServerCliOptions.HTTP_BEARER_TOKEN_ENV to "short"),
+            )
+        }
+    }
+
     @Test
     fun `parses allowed hosts and origins as comma separated lists`() {
         val options = ServerCliOptions.parse(
@@ -174,11 +252,43 @@ class ServerCliOptionsTest {
         options.toolEntries shouldBe listOf("minimal")
     }
 
+
     @Test
-    fun `usage documents the tools and remote opt-in flags`() {
+    fun `parses repeated allowed project roots and server-wide disconnect opt-in`(@TempDir tempDir: File) {
+        val rootA = File(tempDir, "root-a").also { it.mkdirs() }
+        val rootB = File(tempDir, "root-b").also { it.mkdirs() }
+
+        val options = ServerCliOptions.parse(
+            arrayOf(
+                "--allowed-project-root=${rootA.path}",
+                "--allowed-project-root=${rootB.path}",
+                "--allow-server-wide-disconnect",
+            ),
+        )
+
+        options.allowedProjectRoots shouldBe listOf(rootA.canonicalFile, rootB.canonicalFile)
+        options.allowServerWideDisconnect shouldBe true
+    }
+
+    @Test
+    fun `rejects missing allowed project root and values on server-wide disconnect flag`(@TempDir tempDir: File) {
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--allowed-project-root=${File(tempDir, "missing").path}"))
+        }
+        shouldThrow<IllegalArgumentException> {
+            ServerCliOptions.parse(arrayOf("--allow-server-wide-disconnect=true"))
+        }
+    }
+
+    @Test
+    fun `usage documents the tools and streamable http security flags`() {
         ServerCliOptions.USAGE shouldContain "--tools=<list>"
         ServerCliOptions.USAGE shouldContain ServerCliOptions.TOOLS_ENV
         ServerCliOptions.USAGE shouldContain "--allow-unauthenticated-remote"
+        ServerCliOptions.USAGE shouldContain "--bearer-token=<token>"
+        ServerCliOptions.USAGE shouldContain ServerCliOptions.HTTP_BEARER_TOKEN_ENV
+        ServerCliOptions.USAGE shouldContain "--allowed-project-root=<path>"
+        ServerCliOptions.USAGE shouldContain "--allow-server-wide-disconnect"
     }
 
     @Test

@@ -8,6 +8,7 @@ import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.booleans.shouldBeFalse
 import io.kotest.matchers.nulls.shouldBeNull
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
@@ -205,6 +206,31 @@ class ProjectDirectoryResolverTest {
         error.code shouldBe McpErrorCode.NOT_CONNECTED
         error.message shouldBe
             "Not connected to Gradle project: ${projectB.canonicalFile.path}. Call gradle_connect first."
+    }
+
+
+    @Test
+    fun `resolveRequired rejects a project outside server allowed roots`(
+        @TempDir tempDir: File,
+    ) {
+        val allowedRoot = File(tempDir, "allowed").also { it.mkdirs() }
+        val outside = File(tempDir, "outside").also { it.mkdirs() }
+        val manager = GradleConnectionManager()
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            projectAccessPolicy = ProjectAccessPolicy.fromDirectories(listOf(allowedRoot)),
+        )
+
+        val error = shouldThrow<McpException> {
+            ProjectDirectoryResolver.resolveRequired(
+                mapOf("projectDirectory" to outside.path),
+                manager,
+                session,
+            )
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "outside the server's allowed project roots"
     }
 
     @Test

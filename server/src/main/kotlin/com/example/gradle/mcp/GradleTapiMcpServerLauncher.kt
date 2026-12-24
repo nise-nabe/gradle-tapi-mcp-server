@@ -1,5 +1,6 @@
 package com.example.gradle.mcp
 
+import com.example.gradle.mcp.protocol.McpException
 import com.example.gradle.mcp.protocol.ToolSelectionException
 import com.example.gradle.mcp.server.ServerCliOptions
 import io.github.oshai.kotlinlogging.KotlinLoggingConfiguration
@@ -30,6 +31,9 @@ object GradleTapiMcpServerLauncher {
             runGradleTapiMcpServer(options)
         } catch (e: ToolSelectionException) {
             exitWithCliError(e)
+        } catch (e: McpException) {
+            System.err.println(e.message)
+            exitProcess(2)
         }
     }
 

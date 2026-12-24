@@ -2,18 +2,18 @@ package com.example.gradle.mcp.protocol
 
 internal object McpToolDescriptions {
     const val CONNECT =
-        "Connect via Tooling API; becomes the session default. First connect may download the " +
-            "distribution. Rejects while a build is active (includes activeBuildId); reuses " +
-            "mismatched pooled connections with a warning."
+        "Connect via Tooling API; becomes session default. First connect may download the " +
+            "distribution. Busy connects reject with activeBuildId; mismatched pooled " +
+            "connections are reused with a warning."
 
     const val CONNECTION_STATUS =
-        "Connection status for one or all session-known projects. refresh=true fetches " +
-            "BuildEnvironment per project; connecting=true during a distribution download."
+        "Connection status for session-known projects. refresh=true fetches BuildEnvironment; " +
+            "connecting=true during distribution download."
 
     const val DISCONNECT =
-        "Release a project connection. Omit projectDirectory for the session default; all=true " +
-            "closes every connection server-wide. Shared connections close on last release; " +
-            "running builds are cancelled."
+        "Release a project connection. Omit projectDirectory for session default; all=true " +
+            "closes server-wide connections when permitted. Shared connections close on last " +
+            "release; running builds are cancelled."
 
     const val BUILD_ENVIRONMENT =
         "Resolved Gradle/Java (BuildEnvironment). No projectPath; versionInfo needs Gradle 9.4+."
@@ -40,8 +40,8 @@ internal object McpToolDescriptions {
             "Partial+failures if some projects fail."
 
     const val PROJECT_PUBLICATIONS =
-        "Publications declared by the build. buildTreePath for included/buildSrc. " +
-            "No projectPath. Partial+failures if some projects fail."
+        "Declared publications. buildTreePath for included/buildSrc; no projectPath. " +
+            "Partial+failures if some projects fail."
 
     const val DEPENDENCY_RESOLUTION =
         "ResolutionResult graph or config catalog (omit configuration to list). Optional dependency filter. Caps 500 graph / 200 catalog."
@@ -58,7 +58,7 @@ internal object McpToolDescriptions {
     const val BUILD_STATUS =
         "Poll buildId (memory/disk). No includeOutput while running. " +
             "GRADLE_TASK→capped problems; includeProblems=liveProblems. " +
-            "Short polls; waitUntilComplete capped. Passed retries are flakyTests."
+            "Prefer short polls. Passed retries are flakyTests."
 
     const val RUN_TASKS =
         "Run Gradle tasks. background→buildId (queues if busy); foreground auto-detaches ~45s; busy→activeBuildId."
@@ -69,5 +69,5 @@ internal object McpToolDescriptions {
 
     const val RUN_TESTS =
         "Run selected JVM tests (classes/methods/patterns). Whole suite→gradle_run_tasks. " +
-            "Infers taskPath when multi-project; queues like gradle_run_tasks. Passed retries→flakyTests."
+            "Infers multi-project taskPath; queues like gradle_run_tasks. Passed retries→flakyTests."
 }

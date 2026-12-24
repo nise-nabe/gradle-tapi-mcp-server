@@ -6,12 +6,14 @@ The server speaks **stdio** by default (subprocess per MCP client). To serve MCP
 [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#streamable-http)
 instead:
 
-> **Warning:** Streamable HTTP does not authenticate or authorize clients. Anyone who can
-> reach the endpoint can call every registered tool and read every registered resource. By
-> default this includes running arbitrary Gradle tasks (and therefore project code),
-> cancelling builds, and reading project information. Keep the server on loopback unless
-> remote access is explicitly required and protected by an authenticating reverse proxy.
-> `--allowed-hosts` and `--allowed-origins` are DNS-rebinding protections, not authentication.
+> **Warning:** Streamable HTTP is unauthenticated unless a bearer token is configured.
+> Anyone who can reach an unauthenticated endpoint can call every registered tool and read
+> every registered resource. By default this includes running arbitrary Gradle tasks (and
+> therefore project code), cancelling builds, and reading project information. Keep the
+> server on loopback unless remote access is explicitly required. For remote access,
+> configure bearer authentication and terminate TLS in front of the endpoint; the embedded
+> server itself speaks cleartext HTTP. `--allowed-hosts` and `--allowed-origins` are
+> DNS-rebinding protections, not authentication.
 
 ```bash
 java -jar gradle-tapi-mcp-server-0.18.3.jar \
@@ -31,13 +33,27 @@ Point the client at the endpoint URL instead of launching a subprocess:
 ```
 
 Options (`--help` for the full list): `--transport=stdio|streamable-http` (`http` is an alias),
-`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--allow-unauthenticated-remote`,
-`--tools`. A `--host` value that does not resolve to a loopback address fails startup unless
-`--allow-unauthenticated-remote` is present. That option only acknowledges the exposure; it does not
-add authentication. DNS rebinding protection is on by default and only allows localhost `Host`/`Origin`
-headers — pass `--allowed-hosts` / `--allowed-origins` when exposing the endpoint beyond localhost.
-`GRADLE_PROJECT_DIR` must be set in the server process environment; `env` blocks in client config only
-apply to `command` servers.
+`--host`, `--port`, `--path`, `--allowed-hosts`, `--allowed-origins`, `--bearer-token`,
+`--allow-unauthenticated-remote`, `--allowed-project-root`, `--allow-server-wide-disconnect`,
+`--tools`. `--bearer-token` (or the preferred
+`GRADLE_TAPI_HTTP_BEARER_TOKEN` environment variable, which avoids exposing the token in the
+process list) requires every HTTP request to carry `Authorization: Bearer <token>`. Tokens must
+contain at least 16 printable ASCII characters without whitespace. A `--host` value that does not
+resolve to a loopback address fails startup unless bearer authentication is configured or
+`--allow-unauthenticated-remote` is present. The latter only acknowledges the exposure; it does not
+add authentication. Because the embedded endpoint is cleartext HTTP, put remote bearer-authenticated
+deployments behind TLS. DNS rebinding protection is on by default and only allows localhost
+`Host`/`Origin` headers — pass `--allowed-hosts` / `--allowed-origins` when exposing the endpoint
+beyond localhost. `GRADLE_PROJECT_DIR` must be set in the server process environment; `env` blocks
+in client config only apply to `command` servers.
+
+`--allowed-project-root=<path>` may be repeated. When at least one root is configured, every
+transport rejects client access to projects outside those roots or their children, including
+symlink escapes. When Gradle would connect to an ancestor settings build, that effective build
+root must also be inside the configured roots; normally configure the Gradle build root rather
+than one of its subprojects. This is a server-wide authorization boundary, not a per-token tenant ACL: every
+authenticated client may use every configured root. For mutually distrusting tenants, run one
+server process per tenant or use a reverse proxy that routes each identity to a dedicated server.
 
 ### Tool registration
 
@@ -68,12 +84,15 @@ its own **project context**:
   `initialize` request to bind a project before the first `gradle_connect`.
 - A session only sees the projects it knows (its workspace plus projects it connected):
   `gradle_connection_status` lists only them, and `gradle_list_builds`, `gradle_get_build_status`,
-  and `gradle_cancel_build` are scoped to them. This prevents accidental cross-project routing;
-  it is not an authorization boundary. A client can make another project session-known with
-  `gradle_connect`, so separate HTTP sessions are not isolated tenants.
-- `gradle_disconnect` without arguments releases the session default project only; pass
-  `all: true` to close every connection on the server, including connections used by other
-  sessions. This is a server-wide administrative operation, not per-session cleanup. A pooled
+  and `gradle_cancel_build` are scoped to them. This prevents accidental cross-project routing.
+  By itself it is not a tenant boundary because a client can make another project session-known
+  with `gradle_connect`. Configure `--allowed-project-root` to bound which projects any client
+  can connect, and use separate server processes for mutually distrusting tenants.
+- `gradle_disconnect` without arguments releases the session default project only. `all: true`
+  closes every connection on the server, including connections used by other sessions, and is
+  rejected in streamable-HTTP sessions unless the server was started with
+  `--allow-server-wide-disconnect`. This is a server-wide administrative operation, not
+  per-session cleanup. A pooled
   connection is closed once its last session releases it — disconnecting a project shared with
   another session leaves it running (`retainedByOtherSessions: true`).
 - When a session connects to a project already pooled with different `gradleUserHome` /
@@ -91,6 +110,7 @@ are unaffected.
 |----------|-------------|
 | `GRADLE_PROJECT_DIR` | Default project; auto-connect on startup |
 | `GRADLE_TAPI_TOOLS` | Comma-separated tool names and profiles (`all`, `minimal`) to register. `--tools` takes precedence. A blank value is unset |
+| `GRADLE_TAPI_HTTP_BEARER_TOKEN` | Bearer token required on every Streamable HTTP request. `--bearer-token` takes precedence. A blank value is unset |
 | `GRADLE_USER_HOME` | Optional Gradle user home |
 | `GRADLE_VERSION` | Optional explicit Gradle version |
 | `GRADLE_INSTALLATION` | Optional local Gradle installation |

@@ -34,27 +34,31 @@ internal fun connectProject(
     config: ConnectionConfig,
     hooks: ConnectHooks = ConnectHooks(),
     session: SessionProjectContext? = null,
-): Map<String, Any?> = ProjectLifecycleLock.withProjectLock(projectDirectory) {
-    val activeBuild = runtime.buildExecutionManager.activeBuildSnapshot(projectDirectory)
-    if (activeBuild != null) {
-        throw McpException(
-            McpErrorCode.BUILD_ALREADY_RUNNING,
-            "Cannot connect while a Gradle build is active for ${projectDirectory.path}. " +
-                "Wait for the build to finish, call gradle_cancel_build, or call gradle_disconnect.",
-            errorDetails = activeBuild.toErrorFields(),
-        )
+): Map<String, Any?> {
+    session?.requireProjectAllowed(projectDirectory)
+    return ProjectLifecycleLock.withProjectLock(projectDirectory) {
+        val activeBuild = runtime.buildExecutionManager.activeBuildSnapshot(projectDirectory)
+        if (activeBuild != null) {
+            throw McpException(
+                McpErrorCode.BUILD_ALREADY_RUNNING,
+                "Cannot connect while a Gradle build is active for ${projectDirectory.path}. " +
+                    "Wait for the build to finish, call gradle_cancel_build, or call gradle_disconnect.",
+                errorDetails = activeBuild.toErrorFields(),
+            )
+        }
+        val info = runtime.connectionManager.ensureConnected(config, hooks, holder = session)
+        if (info.state == "connected") {
+            session?.onConnected(projectDirectory)
+        }
+        info.toResponseMap()
     }
-    val info = runtime.connectionManager.ensureConnected(config, hooks, holder = session)
-    if (info.state == "connected") {
-        session?.onConnected(projectDirectory)
-    }
-    info.toResponseMap()
 }
 
 /**
  * Disconnect semantics:
  * - explicit projectDirectory -> release just that project (session must know it),
- * - all=true -> close every pooled connection (requires no projectDirectory),
+ * - all=true -> close every pooled connection (requires no projectDirectory and,
+ *   for shared streamable-HTTP sessions, --allow-server-wide-disconnect),
  * - neither -> release the session's default project only.
  *
  * The pooled connection is physically closed once its last session releases
@@ -67,6 +71,13 @@ internal fun disconnectProjects(
     all: Boolean = false,
     session: SessionProjectContext? = null,
 ): Map<String, Any?> {
+    if (all && session != null && !session.allowServerWideDisconnect) {
+        throw McpException(
+            McpErrorCode.INVALID_ARGUMENT,
+            "gradle_disconnect(all=true) is disabled for shared streamable-http sessions. " +
+                "Disconnect a projectDirectory explicitly or restart the server with --allow-server-wide-disconnect.",
+        )
+    }
     if (projectDirectoryArg != null && all) {
         throw McpException(
             McpErrorCode.INVALID_ARGUMENT,
@@ -75,6 +86,7 @@ internal fun disconnectProjects(
     }
     val disconnectEverything = all || (session == null && projectDirectoryArg == null)
     val projectDirectory = projectDirectoryArg?.let(ProjectDirectoryResolver::bestEffortDirectory)
+        ?.let { directory -> session?.requireProjectAllowed(directory) ?: directory }
         ?: if (!disconnectEverything) session?.defaultProject() else null
 
     if (!disconnectEverything && projectDirectory == null) {
@@ -185,7 +197,8 @@ internal fun disconnectSchema(): Map<String, Any> =
         properties = mapOf(
             "projectDirectory" to optionalProjectDirectoryProperty(),
             "all" to booleanProperty(
-                "Disconnect every connected project server-wide. Default false: " +
+                "Disconnect every connected project server-wide. Requires " +
+                    "--allow-server-wide-disconnect on shared streamable-http servers. Default false: " +
                     "omit to disconnect only the session default project.",
             ),
         ),
@@ -204,6 +217,7 @@ internal fun connectionStatusPayload(
     }
     if (session != null) {
         if (projectDirectory != null) {
+            session.requireProjectAllowed(projectDirectory)
             if (!session.isKnown(projectDirectory)) {
                 return ConnectionStatus(
                     connected = false,

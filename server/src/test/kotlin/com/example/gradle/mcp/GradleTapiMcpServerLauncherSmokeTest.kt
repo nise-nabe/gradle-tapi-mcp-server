@@ -7,6 +7,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import org.junit.jupiter.api.Assertions.fail
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import java.io.File
 import java.io.IOException
 import java.net.ServerSocket
@@ -165,6 +166,110 @@ class GradleTapiMcpServerLauncherSmokeTest {
         }
     }
 
+
+    @Test
+    fun `streamable http bearer token guards initialize`() {
+        val jar = projectJar()
+        val port = freePort()
+        val token = "0123456789abcdef"
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--transport=streamable-http",
+            "--host=127.0.0.1",
+            "--port=$port",
+            "--bearer-token=$token",
+        )
+            .directory(projectRoot())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+
+        try {
+            val unauthorized = postInitializeWithRetry(process, port)
+            unauthorized.statusCode() shouldBe 401
+            unauthorized.headers().firstValue("WWW-Authenticate").orElse("") shouldBe "Bearer"
+            unauthorized.body() shouldContain "unauthorized"
+
+            val client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(2))
+                .build()
+            val wrongToken = client.send(
+                initializeRequest(port, bearerToken = "wrong-token-123456"),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            wrongToken.statusCode() shouldBe 401
+
+            val authorized = client.send(
+                initializeRequest(port, bearerToken = token),
+                HttpResponse.BodyHandlers.ofString(),
+            )
+            authorized.statusCode() shouldBe 200
+            authorized.headers().firstValue("mcp-session-id").isPresent shouldBe true
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
+
+    @Test
+    fun `launcher rejects workspace outside allowed project roots`(@TempDir tempDir: File) {
+        val jar = projectJar()
+        val allowedRoot = File(tempDir, "allowed").also { it.mkdirs() }
+        val workspace = File(tempDir, "workspace").also { it.mkdirs() }
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--allowed-project-root=${allowedRoot.path}",
+        )
+            .directory(projectRoot())
+            .apply {
+                environment()["GRADLE_PROJECT_DIR"] = workspace.path
+            }
+            .start()
+        try {
+            val finished = process.waitFor(30, TimeUnit.SECONDS)
+            if (!finished) {
+                fail<Nothing>("server did not exit after an out-of-bound GRADLE_PROJECT_DIR")
+            }
+            process.exitValue() shouldBe 2
+            val stdout = process.inputStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            val stderr = process.errorStream.bufferedReader(StandardCharsets.UTF_8).readText()
+            stdout shouldBe ""
+            stderr shouldContain "outside the server's allowed project roots"
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
+
+    @Test
+    fun `streamable http rejects an out-of-root session project header with forbidden`(@TempDir tempDir: File) {
+        val jar = projectJar()
+        val port = freePort()
+        val allowedRoot = File(tempDir, "allowed").also { it.mkdirs() }
+        val outsideProject = File(tempDir, "outside").also { it.mkdirs() }
+        val process = ProcessBuilder(
+            "java", "-jar", jar.absolutePath,
+            "--transport=streamable-http",
+            "--host=127.0.0.1",
+            "--port=$port",
+            "--allowed-project-root=${allowedRoot.path}",
+        )
+            .directory(projectRoot())
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+
+        try {
+            val response = postInitializeWithRetry(process, port, projectDirectory = outsideProject.path)
+            response.statusCode() shouldBe 403
+            response.body() shouldContain "outside the server's allowed project roots"
+            response.headers().firstValue("mcp-session-id").isPresent shouldBe false
+        } finally {
+            process.destroyForcibly()
+            process.waitFor(5, TimeUnit.SECONDS)
+        }
+    }
+
     @Test
     fun `streamable http serves tools list within an initialized session`() {
         val jar = projectJar()
@@ -293,11 +398,12 @@ class GradleTapiMcpServerLauncherSmokeTest {
         return client.send(builder.build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun postInitializeWithRetry(process: Process, port: Int): HttpResponse<String> {
-        val client = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(2))
-            .build()
-        val request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/mcp"))
+    private fun initializeRequest(
+        port: Int,
+        bearerToken: String? = null,
+        projectDirectory: String? = null,
+    ): HttpRequest {
+        val builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:$port/mcp"))
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .POST(
@@ -305,7 +411,20 @@ class GradleTapiMcpServerLauncherSmokeTest {
                     """{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}""",
                 ),
             )
+        bearerToken?.let { builder.header("Authorization", "Bearer $it") }
+        projectDirectory?.let { builder.header("X-Gradle-Project-Dir", it) }
+        return builder.build()
+    }
+
+    private fun postInitializeWithRetry(
+        process: Process,
+        port: Int,
+        projectDirectory: String? = null,
+    ): HttpResponse<String> {
+        val client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(2))
             .build()
+        val request = initializeRequest(port, projectDirectory = projectDirectory)
 
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (true) {

@@ -513,6 +513,84 @@ class ConnectionToolsTest {
         error.code shouldBe McpErrorCode.INVALID_ARGUMENT
     }
 
+
+    @Test
+    fun `connect rejects a project outside server allowed roots`(@TempDir tempDir: File) {
+        val allowedRoot = File(tempDir, "allowed").also { it.mkdirs() }
+        val outside = File(tempDir, "outside").also { it.mkdirs() }
+        val openCalls = AtomicInteger()
+        val connectionManager = GradleConnectionManager { _, _, _ ->
+            openCalls.incrementAndGet()
+            noopProjectConnection() to null
+        }
+        val runtime = DefaultGradleMcpRuntime(connectionManager, BuildExecutionManager(connectionManager))
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            projectAccessPolicy = ProjectAccessPolicy.fromDirectories(listOf(allowedRoot)),
+        )
+
+        val error = shouldThrow<McpException> {
+            connectProject(
+                runtime,
+                outside,
+                ConnectionConfig(projectDirectory = outside.absolutePath),
+                session = session,
+            )
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "outside the server's allowed project roots"
+        openCalls.get() shouldBe 0
+        connectionManager.isConnected(outside).shouldBeFalse()
+    }
+
+    @Test
+    fun `server-wide disconnect is rejected when disabled for a shared session`(
+        @TempDir projectA: File,
+        @TempDir projectB: File,
+    ) {
+        val connectionManager = GradleConnectionManager()
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        connectionManager.seedConnectionForTests(noopProjectConnection(), projectA)
+        connectionManager.seedConnectionForTests(noopProjectConnection(), projectB)
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            seedProjectDirectories = listOf(projectA),
+            allowServerWideDisconnect = false,
+        )
+
+        val error = shouldThrow<McpException> {
+            disconnectProjects(runtime, null, all = true, session = session)
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "--allow-server-wide-disconnect"
+        connectionManager.isConnected(projectA).shouldBeTrue()
+        connectionManager.isConnected(projectB).shouldBeTrue()
+    }
+
+    @Test
+    fun `connection status rejects a project outside server allowed roots`(
+        @TempDir tempDir: File,
+    ) {
+        val allowedRoot = File(tempDir, "allowed").also { it.mkdirs() }
+        val outside = File(tempDir, "outside").also { it.mkdirs() }
+        val connectionManager = GradleConnectionManager()
+        val runtime = DefaultGradleMcpRuntime(connectionManager, BuildExecutionManager(connectionManager))
+        val session = SessionProjectContext(
+            workspaceProject = null,
+            projectAccessPolicy = ProjectAccessPolicy.fromDirectories(listOf(allowedRoot)),
+        )
+
+        val error = shouldThrow<McpException> {
+            connectionStatusPayload(runtime, mapOf("projectDirectory" to outside.path), session)
+        }
+
+        error.code shouldBe McpErrorCode.INVALID_ARGUMENT
+        error.message shouldContain "outside the server's allowed project roots"
+    }
+
     private fun closeTrackingConnection(
         tokenSource: org.gradle.tooling.CancellationTokenSource,
         connectionClosed: AtomicBoolean,
