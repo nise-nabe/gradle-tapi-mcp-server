@@ -686,6 +686,36 @@ class GradleConnectionManagerTest {
     }
 
     @Test
+    fun `disconnect cancels startup auto-connect download`(@TempDir project: File) {
+        val connectEntered = CountDownLatch(1)
+        val releaseConnect = CountDownLatch(1)
+        val hooksRef = AtomicReference<ConnectHooks>()
+        val manager = GradleConnectionManager { _, _, hooks ->
+            hooksRef.set(hooks)
+            connectEntered.countDown()
+            releaseConnect.await(5, TimeUnit.SECONDS)
+            noopProjectConnection() to null
+        }
+        val connectThread = Thread {
+            manager.tryAutoConnectFromDirectory(project)
+        }.apply { isDaemon = true }
+        connectThread.start()
+        connectEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        try {
+            manager.disconnect(project).shouldNotBeNull()
+
+            hooksRef.get().shouldNotBeNull()
+                .cancellationTokenSource.shouldNotBeNull()
+                .token().isCancellationRequested.shouldBeTrue()
+        } finally {
+            releaseConnect.countDown()
+            connectThread.join(5_000)
+        }
+        manager.isConnected(project).shouldBeFalse()
+    }
+
+    @Test
     fun `disconnect by unrelated session does not cancel an in-flight connect`(@TempDir project: File) {
         val connectEntered = CountDownLatch(1)
         val releaseConnect = CountDownLatch(1)
@@ -1071,21 +1101,6 @@ class GradleConnectionManagerTest {
         manager.releaseSession(sessionB)
 
         manager.isConnected(project).shouldBeTrue()
-    }
-
-    @Test
-    fun `disconnectWouldClosePool reports shared holds`(@TempDir project: File) {
-        val manager = GradleConnectionManager { _, _, _ -> noopProjectConnection() to null }
-        val sessionA = SessionProjectContext(workspaceProject = null)
-        val sessionB = SessionProjectContext(workspaceProject = null)
-        val config = ConnectionConfig(projectDirectory = project.path)
-        manager.ensureConnected(config, holder = sessionA)
-        manager.ensureConnected(config, holder = sessionB)
-
-        manager.disconnectWouldClosePool(project, sessionA).shouldBeFalse()
-        manager.disconnectWouldClosePool(project, sessionB).shouldBeFalse()
-        manager.disconnect(project, sessionB)
-        manager.disconnectWouldClosePool(project, sessionA).shouldBeTrue()
     }
 
     @Test

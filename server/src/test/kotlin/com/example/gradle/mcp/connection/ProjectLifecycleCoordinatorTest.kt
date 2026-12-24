@@ -130,6 +130,24 @@ class ProjectLifecycleCoordinatorTest {
     }
 
     @Test
+    fun `closing project generation stays fenced until admissions resume`(@TempDir project: File) {
+        val coordinator = ProjectLifecycleCoordinator()
+        val oldLease = coordinator.tryAcquire(project, ProjectLifecycleCoordinator.LeaseKind.CONNECTION)
+        oldLease shouldNotBe null
+
+        val ticket = coordinator.beginClose(project)
+        ticket shouldNotBe null
+        oldLease!!.close()
+
+        coordinator.tryAcquire(project, ProjectLifecycleCoordinator.LeaseKind.CONNECTION) shouldBe null
+
+        coordinator.resumeAdmissions(ticket!!)
+        val replacementLease = coordinator.tryAcquire(project, ProjectLifecycleCoordinator.LeaseKind.CONNECTION)
+        replacementLease shouldNotBe null
+        replacementLease!!.close()
+    }
+
+    @Test
     fun `abandoned project close restores the pre-close generation`(@TempDir project: File) {
         val coordinator = ProjectLifecycleCoordinator()
         val ticket = coordinator.beginClose(project)

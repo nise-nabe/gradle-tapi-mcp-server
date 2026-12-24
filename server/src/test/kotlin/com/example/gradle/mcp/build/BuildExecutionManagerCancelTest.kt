@@ -1,10 +1,12 @@
 package com.example.gradle.mcp.build
 
+import com.example.gradle.mcp.build.persistence.BuildRecordStore
 import com.example.gradle.mcp.cache.lastMcpBuildInsight
 import com.example.gradle.mcp.connection.ConnectionConfig
 import com.example.gradle.mcp.connection.GradleConnectionManager
 import com.example.gradle.mcp.connection.ProjectDirectoryScope
 import com.example.gradle.mcp.connection.ProjectLifecycleCoordinator
+import com.example.gradle.mcp.connection.ProjectLifecycleLock
 import com.example.gradle.mcp.connection.SessionProjectContext
 import com.example.gradle.mcp.connection.closePhysicalConnections
 import com.example.gradle.mcp.model.OutputLimitOptions
@@ -224,6 +226,91 @@ class BuildExecutionManagerCancelTest {
 
         closeThread.isAlive.shouldBeFalse()
         admittedBuild.cancellationRequested.shouldBeTrue()
+        scopedManager.shutdown()
+    }
+
+    @Test
+    fun `worker rejected by lifecycle admission close finishes as cancelled`(@TempDir project: File) {
+        val connectionManager = GradleConnectionManager()
+        connectionManager.seedNoopConnection(project)
+        val registry = BuildRegistry()
+        val runner = BuildRunner(connectionManager, registry, BuildRecordStore())
+        val ticket = connectionManager.lifecycleCoordinator.beginClose(project)
+        ticket.shouldNotBeNull()
+        val record = testBuildRecord(
+            id = "worker-rejected-by-close",
+            tracker = runningTracker(),
+            projectDirectory = project.absolutePath,
+        )
+        registry.records[record.id] = record
+
+        runner.runBuild(
+            record,
+            BuildRunRequest(projectDirectory = project, kind = BuildKind.TASKS, tasks = listOf("test")),
+            BuildProgressNotifier(null),
+        )
+
+        record.progressTracker.snapshot().status shouldBe BuildProgressTracker.STATUS_CANCELLED
+        record.cancellationRequested.shouldBeTrue()
+    }
+
+    @Test
+    fun `project close blocked on project operation does not block unrelated close`(
+        @TempDir projectA: File,
+        @TempDir projectB: File,
+    ) {
+        val connectionManager = GradleConnectionManager()
+        connectionManager.seedNoopConnections(projectA, projectB)
+        val scopedManager = BuildExecutionManager(connectionManager)
+        val operationEntered = CountDownLatch(1)
+        val releaseOperation = CountDownLatch(1)
+        val operationThread = Thread {
+            ProjectLifecycleLock.withProjectLock(projectA) {
+                operationEntered.countDown()
+                releaseOperation.await()
+            }
+        }.apply { isDaemon = true }
+        operationThread.start()
+        operationEntered.await(5, TimeUnit.SECONDS).shouldBeTrue()
+
+        val closeAThread = Thread {
+            closePhysicalConnections(
+                connectionManager = connectionManager,
+                buildExecutionManager = scopedManager,
+                projectDirectory = projectA,
+                detachConnections = {
+                    listOfNotNull(connectionManager.detach(projectA))
+                },
+            )
+        }.apply { isDaemon = true }
+        closeAThread.start()
+        val blockedDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (closeAThread.state != Thread.State.BLOCKED && System.nanoTime() < blockedDeadline) {
+            Thread.sleep(10)
+        }
+        closeAThread.state shouldBe Thread.State.BLOCKED
+
+        try {
+            val closeBThread = Thread {
+                closePhysicalConnections(
+                    connectionManager = connectionManager,
+                    buildExecutionManager = scopedManager,
+                    projectDirectory = projectB,
+                    detachConnections = {
+                        listOfNotNull(connectionManager.detach(projectB))
+                    },
+                )
+            }.apply { isDaemon = true }
+            closeBThread.start()
+            closeBThread.join(2_000)
+
+            closeBThread.isAlive.shouldBeFalse()
+        } finally {
+            releaseOperation.countDown()
+            closeAThread.join(5_000)
+            operationThread.join(5_000)
+        }
+        closeAThread.isAlive.shouldBeFalse()
         scopedManager.shutdown()
     }
 

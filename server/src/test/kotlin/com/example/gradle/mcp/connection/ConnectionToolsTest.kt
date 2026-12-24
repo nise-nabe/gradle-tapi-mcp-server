@@ -135,6 +135,39 @@ class ConnectionToolsTest {
     }
 
     @Test
+    fun `shared disconnect closes the pooled connection when the last session releases it`(@TempDir project: File) {
+        val connectionManager = GradleConnectionManager()
+        val buildExecutionManager = BuildExecutionManager(connectionManager)
+        val closeCount = AtomicInteger(0)
+        val connection = Proxy.newProxyInstance(
+            ProjectConnection::class.java.classLoader,
+            arrayOf(ProjectConnection::class.java),
+            InvocationHandler { _, method, _ ->
+                if (method.name == "close") {
+                    closeCount.incrementAndGet()
+                }
+                defaultProxyReturn(method)
+            },
+        ) as ProjectConnection
+        connectionManager.seedConnectionForTests(connection, project)
+        val sessionA = SessionProjectContext(workspaceProject = null, seedProjectDirectories = listOf(project))
+        val sessionB = SessionProjectContext(workspaceProject = null, seedProjectDirectories = listOf(project))
+        connectionManager.attachHolderIfConnected(project, sessionA).shouldBeTrue()
+        connectionManager.attachHolderIfConnected(project, sessionB).shouldBeTrue()
+        val runtime = DefaultGradleMcpRuntime(connectionManager, buildExecutionManager)
+
+        val firstPayload = disconnectProjects(runtime, project.absolutePath, session = sessionA)
+        firstPayload["retainedByOtherSessions"] shouldBe true
+        closeCount.get() shouldBe 0
+
+        val secondPayload = disconnectProjects(runtime, project.absolutePath, session = sessionB)
+
+        secondPayload["state"] shouldBe "disconnected"
+        closeCount.get() shouldBe 1
+        connectionManager.isConnected(project).shouldBeFalse()
+    }
+
+    @Test
     fun `disconnect cancels a session-owned in-flight connect without a pooled connection`(@TempDir project: File) {
         val connectEntered = CountDownLatch(1)
         val releaseConnect = CountDownLatch(1)
