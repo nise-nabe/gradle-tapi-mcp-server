@@ -8,7 +8,7 @@ MCP server that exposes [Gradle Tooling API](https://docs.gradle.org/current/use
 ./gradlew :server:jar
 ```
 
-The fat JAR is written to `server/build/libs/gradle-tapi-mcp-server-0.18.4.jar`.
+The fat JAR is written to `server/build/libs/gradle-tapi-mcp-server-0.18.5.jar`.
 
 ## Plugin marketplace
 
@@ -57,7 +57,7 @@ Add to `.cursor/mcp.json` in your Gradle project:
       "command": "java",
       "args": [
         "-jar",
-        "/path/to/gradle-tapi-mcp-server/server/build/libs/gradle-tapi-mcp-server-0.18.4.jar"
+        "/path/to/gradle-tapi-mcp-server/server/build/libs/gradle-tapi-mcp-server-0.18.5.jar"
       ],
       "env": {
         "GRADLE_PROJECT_DIR": "${workspaceFolder}"
