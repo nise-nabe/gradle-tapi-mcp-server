@@ -32,6 +32,11 @@ fi
 readonly VERSIONED_JAR_NAME="gradle-tapi-mcp-server-${GRADLE_TAPI_MCP_VERSION}.jar"
 readonly VERSIONED_JAR_PATH="${INSTALL_DIR}/${VERSIONED_JAR_NAME}"
 readonly STABLE_JAR_PATH="${INSTALL_DIR}/gradle-tapi-mcp-server.jar"
+readonly JAR_LOCK_DIR="${INSTALL_DIR}/.${VERSIONED_JAR_NAME}.lock"
+# Two download attempts may each use the full curl transfer deadline. The
+# timeout is deliberately slightly longer so legitimate installers finish first.
+readonly JAR_LOCK_WAIT_TICKS=1500
+JAR_LOCK_HELD=false
 
 file_sha256() {
   local jar_path="$1"
@@ -57,12 +62,46 @@ verify_jar_sha256() {
   fi
 }
 
+acquire_jar_lock() {
+  mkdir -p "${INSTALL_DIR}"
+
+  # mkdir is atomic on POSIX filesystems and is identical for every client.
+  # Do not automatically remove a stale lock: lock ownership cannot be checked
+  # and removed atomically in shell, so recovery can otherwise delete a live
+  # replacement lock. A timed-out launcher exits with manual recovery guidance.
+  local ticks=0
+  while ! mkdir "${JAR_LOCK_DIR}" 2>/dev/null; do
+    if [[ -e "${JAR_LOCK_DIR}" && ! -d "${JAR_LOCK_DIR}" ]]; then
+      echo "Jar installation lock path is not a directory: ${JAR_LOCK_DIR}" >&2
+      return 1
+    fi
+    ticks=$((ticks + 1))
+    if (( ticks >= JAR_LOCK_WAIT_TICKS )); then
+      echo "Timed out waiting for MCP server jar installation lock: ${JAR_LOCK_DIR}" >&2
+      echo "If no other launcher is running, remove that stale lock directory and retry." >&2
+      return 1
+    fi
+    sleep 0.1
+  done
+  printf '%s
+' "$$" >"${JAR_LOCK_DIR}/pid"
+  JAR_LOCK_HELD=true
+}
+
+release_jar_lock() {
+  if [[ "${JAR_LOCK_HELD}" == true ]]; then
+    rm -f "${JAR_LOCK_DIR}/pid"
+    rmdir "${JAR_LOCK_DIR}" 2>/dev/null || true
+    JAR_LOCK_HELD=false
+  fi
+}
+
 download_jar() {
   mkdir -p "${INSTALL_DIR}"
   local tmp
   tmp="$(mktemp "${INSTALL_DIR}/.${VERSIONED_JAR_NAME}.XXXXXX")"
 
-  if ! curl -fsSL -o "${tmp}" \
+  if ! curl -fsSL --connect-timeout 10 --max-time 60 -o "${tmp}" \
     "https://github.com/nise-nabe/gradle-tapi-mcp-server/releases/download/v${GRADLE_TAPI_MCP_VERSION}/${VERSIONED_JAR_NAME}"; then
     rm -f "${tmp}"
     echo "curl failed to download ${VERSIONED_JAR_NAME}" >&2
@@ -106,7 +145,11 @@ if ! command -v java >/dev/null 2>&1; then
   exit 1
 fi
 
+trap release_jar_lock EXIT
+acquire_jar_lock
 ensure_jar
+release_jar_lock
+trap - EXIT
 
 if [[ -z "${GRADLE_PROJECT_DIR:-}" ]]; then
   if PROJECT_ROOT="$(git -C "${PLUGIN_ROOT}" rev-parse --show-toplevel 2>/dev/null)"; then

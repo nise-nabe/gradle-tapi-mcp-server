@@ -116,6 +116,20 @@ class McpResourceRegistrationTest {
                 annotations.readOnlyHint shouldBe false
                 annotations.destructiveHint shouldBe true
             }
+
+            server.tools.getValue("gradle_index_dependency_sources").tool.annotations.shouldNotBeNull().apply {
+                readOnlyHint shouldBe false
+                destructiveHint shouldBe true
+                idempotentHint shouldBe false
+                openWorldHint shouldBe true
+            }
+            listOf("gradle_cancel_build", "gradle_disconnect").forEach { toolName ->
+                val annotations = server.tools.getValue(toolName).tool.annotations.shouldNotBeNull()
+                annotations.readOnlyHint shouldBe false
+                annotations.destructiveHint shouldBe true
+                annotations.idempotentHint shouldBe true
+                annotations.openWorldHint shouldBe false
+            }
         } finally {
             scope.cancel()
         }

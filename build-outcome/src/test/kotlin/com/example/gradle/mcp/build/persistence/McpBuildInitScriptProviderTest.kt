@@ -26,6 +26,7 @@ class McpBuildInitScriptProviderTest {
 
             script shouldContain "Files.createTempFile"
             script shouldNotContain "gradle-result.json.tmp"
+            script shouldNotContain "target.withWriter('UTF-8')"
         }
     }
 

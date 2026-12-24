@@ -33,6 +33,14 @@ internal object McpToolAnnotations {
         openWorldHint = false,
     )
 
+    /** Interrupts or tears down local Gradle/server state without reaching external entities. */
+    val DESTRUCTIVE = ToolAnnotations(
+        readOnlyHint = false,
+        destructiveHint = true,
+        idempotentHint = true,
+        openWorldHint = false,
+    )
+
     /** Mutates server state and may download distributions/artifacts. */
     val WRITE_OPEN_WORLD = ToolAnnotations(
         readOnlyHint = false,

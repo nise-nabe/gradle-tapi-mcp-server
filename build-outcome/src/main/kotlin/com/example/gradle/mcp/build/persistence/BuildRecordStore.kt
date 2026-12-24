@@ -68,7 +68,8 @@ class BuildRecordStore(
             recordDir = recordDir.absolutePath,
             ccInitScript = McpBuildInitScriptProvider.configurationCacheInitScriptPath(),
         )
-        val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDirectory)
+        val metadataFile = McpBuildRecordPaths.launcherMetadataFile(projectDirectory, buildId)
+            ?: error("Unsafe or invalid buildId for launcher metadata: $buildId")
         writeAtomically(metadataFile, encodeMcpJson(metadata))
         if (writeInitialGradleRunningState(recordDir, buildId, taskNames)) {
             GradleProblemsReportReader.writeBaseline(projectDirectory, recordDir)
