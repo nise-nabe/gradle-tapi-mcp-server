@@ -23,7 +23,7 @@ class DependencyResolutionSerializersTest {
             false,
             false,
         )
-        val root = DefaultMcpResolvedComponentIdentity("project :", null, ":", null)
+        val root = DefaultMcpResolvedComponentIdentity("project :", null, ":", null, ":included-build:app")
         val selected = DefaultMcpResolvedComponentIdentity(
             "com.example:lib:1.0",
             "com.example",
@@ -57,6 +57,9 @@ class DependencyResolutionSerializersTest {
         map["configuration"] shouldBe "runtimeClasspath"
         map["dependencyFilter"] shouldBe "lib"
         map["totalDependencyCount"] shouldBe 1
+        @Suppress("UNCHECKED_CAST")
+        val rootMap = map["root"] as Map<String, Any?>
+        rootMap["buildTreePath"] shouldBe ":included-build:app"
         (map["components"] as List<*>).size shouldBe 1
         @Suppress("UNCHECKED_CAST")
         val deps = map["dependencies"] as List<Map<String, Any?>>

@@ -4,6 +4,7 @@ import org.gradle.api.artifacts.component.ComponentIdentifier;
 import org.gradle.api.artifacts.component.ComponentSelector;
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
 import org.gradle.api.artifacts.component.ModuleComponentSelector;
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
 import org.gradle.api.artifacts.result.DependencyResult;
 import org.gradle.api.artifacts.result.ResolutionResult;
 import org.gradle.api.artifacts.result.ResolvedComponentResult;
@@ -90,6 +91,39 @@ class ResolutionResultMapperTest {
         );
 
         assertNotEquals(ResolutionResultMapper.componentKey(v1), ResolutionResultMapper.componentKey(v2));
+    }
+
+    @Test
+    void componentKeyDistinguishesCompositeProjectsSharingProjectPath() {
+        ProjectComponentIdentifier first = projectId("project :app", ":app", ":included-one:app");
+        ProjectComponentIdentifier second = projectId("project :app", ":app", ":included-two:app");
+
+        assertNotEquals(
+                ResolutionResultMapper.componentKey(first),
+                ResolutionResultMapper.componentKey(second)
+        );
+    }
+
+    @Test
+    void truncatedGraphDoesNotCloseEdgesThroughACollidingCompositeProject() {
+        ResolvedComponentResult root = component(moduleId("g:root:1", "g", "root", "1"));
+        ResolvedComponentResult first = component(projectId("project :app", ":app", ":included-one:app"));
+        ResolvedComponentResult second = component(projectId("project :app", ":app", ":included-two:app"));
+        Set<DependencyResult> dependencies = new LinkedHashSet<>(List.of(
+                edge(root, selector("g", "first", "1"), first),
+                edge(root, selector("g", "second", "1"), second)
+        ));
+        Set<ResolvedComponentResult> components = new LinkedHashSet<>(List.of(root, first, second));
+
+        McpDependencyResolution result = ResolutionResultMapper.map(
+                ":app", "runtimeClasspath", null,
+                resolution(root, dependencies, components), 500, 2
+        );
+
+        assertEquals(2, result.getComponents().size());
+        assertEquals(1, result.getDependencies().size());
+        assertEquals(":included-one:app", result.getDependencies().get(0).getSelected().getBuildTreePath());
+        assertTrue(result.isDependenciesTruncated());
     }
 
     @Test
@@ -303,6 +337,16 @@ class ResolutionResultMapperTest {
                 "getGroup", group,
                 "getModule", module,
                 "getVersion", version
+        ));
+    }
+
+    private static ProjectComponentIdentifier projectId(
+            String displayName, String projectPath, String buildTreePath
+    ) {
+        return stub(ProjectComponentIdentifier.class, Map.of(
+                "getDisplayName", displayName,
+                "getProjectPath", projectPath,
+                "getBuildTreePath", buildTreePath
         ));
     }
 
