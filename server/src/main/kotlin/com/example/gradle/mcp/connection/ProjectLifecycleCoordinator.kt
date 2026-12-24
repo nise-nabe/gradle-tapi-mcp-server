@@ -105,6 +105,24 @@ internal class ProjectLifecycleCoordinator {
     }
 
     /**
+     * Wait until project/runtime admission either reopens or becomes terminal.
+     * Build workers use this to distinguish an abandoned session release from
+     * a real connection close without treating a brief admission fence as a
+     * connection failure.
+     */
+    fun awaitAdmissionsOpen(projectDirectory: File): Boolean {
+        val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
+        return lock.withLock {
+            while (!globalTerminal &&
+                (!globalAdmissionsOpen || projectStates[key]?.admissionsOpen == false)
+            ) {
+                drained.await()
+            }
+            !globalTerminal
+        }
+    }
+
+    /**
      * Try to admit an operation for [projectDirectory]. Returns null while the
      * project/runtime close critical section is in progress or after terminal
      * shutdown. The callback is invoked by close handling outside the

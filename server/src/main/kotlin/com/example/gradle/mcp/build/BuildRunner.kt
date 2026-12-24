@@ -54,9 +54,27 @@ internal class BuildRunner(
         notifier: BuildProgressNotifier,
     ) {
         try {
-            ToolingCancellation.runWithSource(record.cancellationTokenSource) {
-                connectionManager.withConnectionResult(request.projectDirectory) { connection ->
-                    runBuild(record, request, connection, record.streams, record.progressTracker, notifier)
+            while (true) {
+                try {
+                    ToolingCancellation.runWithSource(record.cancellationTokenSource) {
+                        connectionManager.withConnectionResult(request.projectDirectory) { connection ->
+                            runBuild(record, request, connection, record.streams, record.progressTracker, notifier)
+                        }
+                    }
+                    break
+                } catch (exception: LifecycleAdmissionException) {
+                    // A session release can briefly fence admissions and then
+                    // abandon its close when another session keeps the pooled
+                    // connection. A build admitted before that fence belongs to
+                    // the surviving connection generation, so wait for the close
+                    // decision instead of failing it. A real close cancels the
+                    // record before reopening admissions; terminal close never reopens them.
+                    if (record.cancellationRequested ||
+                        !connectionManager.lifecycleCoordinator.awaitAdmissionsOpen(request.projectDirectory) ||
+                        record.cancellationRequested
+                    ) {
+                        throw exception
+                    }
                 }
             }
         } catch (exception: Exception) {
