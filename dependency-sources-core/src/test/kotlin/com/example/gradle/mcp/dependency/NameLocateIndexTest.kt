@@ -525,6 +525,50 @@ class NameDictionaryTest {
     }
 
     @Test
+    fun `collision clusters fall back while preserving ids spans and lookups`() {
+        val dictionary = NameDictionary()
+        val colliding = collidingNames(128)
+        val expectedHash = javaHash(colliding.first())
+        colliding.all { javaHash(it) == expectedHash } shouldBe true
+
+        colliding.forEach(dictionary::intern)
+
+        dictionary.usesFallbackIndex shouldBe true
+        dictionary.size() shouldBe colliding.size
+        dictionary.names() shouldContainExactly colliding
+        colliding.forEachIndexed { index, name ->
+            dictionary.lookup(name) shouldBe index
+            dictionary.intern(name) shouldBe index
+        }
+
+        val source = "xxpostFallback yy postFallback"
+        val firstStart = source.indexOf("postFallback")
+        val repeatedStart = source.lastIndexOf("postFallback")
+        val fallbackSpanId = dictionary.internSpan(source, firstStart, firstStart + "postFallback".length)
+        val repeatedSpanId = dictionary.internSpan(source, repeatedStart, repeatedStart + "postFallback".length)
+
+        repeatedSpanId shouldBe fallbackSpanId
+        dictionary.lookup("postFallback") shouldBe fallbackSpanId
+        dictionary.names() shouldContainExactly colliding + "postFallback"
+    }
+
+    @Test
+    fun `repeated small collision clusters accumulate enough probe work to fall back`() {
+        val dictionary = NameDictionary()
+        val colliding = collidingNames(16)
+
+        repeat(24) {
+            colliding.forEach(dictionary::intern)
+        }
+
+        dictionary.usesFallbackIndex shouldBe true
+        dictionary.size() shouldBe colliding.size
+        colliding.forEachIndexed { index, name ->
+            dictionary.lookup(name) shouldBe index
+        }
+    }
+
+    @Test
     fun `resize preserves insertion order and lookups`() {
         val dictionary = NameDictionary()
         val expected = (0 until 2_000).map { "name$it" }
@@ -532,10 +576,27 @@ class NameDictionaryTest {
         expected.forEach(dictionary::intern)
 
         dictionary.size() shouldBe expected.size
+        dictionary.usesFallbackIndex shouldBe false
         dictionary.names() shouldContainExactly expected
         expected.forEachIndexed { index, name ->
             dictionary.lookup(name) shouldBe index
         }
+    }
+
+    private fun collidingNames(count: Int): List<String> {
+        var values = listOf("")
+        while (values.size < count) {
+            values = values.flatMap { prefix -> listOf(prefix + "Aa", prefix + "BB") }
+        }
+        return values.take(count)
+    }
+
+    private fun javaHash(value: String): Int {
+        var hash = 0
+        for (char in value) {
+            hash = 31 * hash + char.code
+        }
+        return hash
     }
 }
 
