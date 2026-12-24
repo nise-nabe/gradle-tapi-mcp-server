@@ -243,15 +243,80 @@ class BuildExecutionManagerCancelTest {
             projectDirectory = project.absolutePath,
         )
         registry.records[record.id] = record
+        val worker = Thread {
+            runner.runBuild(
+                record,
+                BuildRunRequest(projectDirectory = project, kind = BuildKind.TASKS, tasks = listOf("test")),
+                BuildProgressNotifier(null),
+            )
+        }.apply { isDaemon = true }
+        worker.start()
+        var admissionsResumed = false
+        try {
+            val waitingDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (worker.state != Thread.State.WAITING && System.nanoTime() < waitingDeadline) {
+                Thread.sleep(10)
+            }
+            worker.state shouldBe Thread.State.WAITING
 
-        runner.runBuild(
-            record,
-            BuildRunRequest(projectDirectory = project, kind = BuildKind.TASKS, tasks = listOf("test")),
-            BuildProgressNotifier(null),
-        )
+            // Production close scans and cancels registered builds before
+            // reopening admissions for a replacement generation.
+            record.requestCancellation()
+            connectionManager.lifecycleCoordinator.resumeAdmissions(ticket)
+            admissionsResumed = true
+            worker.join(5_000)
+        } finally {
+            if (!admissionsResumed) {
+                record.requestCancellation()
+                connectionManager.lifecycleCoordinator.resumeAdmissions(ticket)
+                worker.join(5_000)
+            }
+        }
 
+        worker.isAlive.shouldBeFalse()
         record.progressTracker.snapshot().status shouldBe BuildProgressTracker.STATUS_CANCELLED
         record.cancellationRequested.shouldBeTrue()
+    }
+
+    @Test
+    fun `worker waits through an abandoned lifecycle close and runs`(@TempDir project: File) {
+        val buildStarted = CountDownLatch(1)
+        val connectionManager = GradleConnectionManager()
+        connectionManager.seedConnectionForTests(
+            blockingProjectConnection(buildStarted, CountDownLatch(0)),
+            project,
+        )
+        val registry = BuildRegistry()
+        val runner = BuildRunner(connectionManager, registry, BuildRecordStore())
+        val ticket = connectionManager.lifecycleCoordinator.beginClose(project)
+        ticket.shouldNotBeNull()
+        val record = testBuildRecord(
+            id = "worker-survives-abandoned-close",
+            tracker = runningTracker(),
+            projectDirectory = project.absolutePath,
+        )
+        registry.records[record.id] = record
+        val worker = Thread {
+            runner.runBuild(
+                record,
+                BuildRunRequest(projectDirectory = project, kind = BuildKind.TASKS, tasks = listOf("test")),
+                BuildProgressNotifier(null),
+            )
+        }.apply { isDaemon = true }
+        worker.start()
+        val waitingDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        while (worker.state != Thread.State.WAITING && System.nanoTime() < waitingDeadline) {
+            Thread.sleep(10)
+        }
+        worker.state shouldBe Thread.State.WAITING
+
+        connectionManager.lifecycleCoordinator.abandonClose(ticket)
+        worker.join(5_000)
+
+        worker.isAlive.shouldBeFalse()
+        buildStarted.count shouldBe 0L
+        record.progressTracker.snapshot().status shouldBe BuildProgressTracker.STATUS_SUCCEEDED
+        record.cancellationRequested.shouldBeFalse()
     }
 
     @Test
