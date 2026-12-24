@@ -9,7 +9,7 @@ serialization = "1.13.0"
 slf4j = "2.0.20"
 gradle-tooling-api = "9.9.4"
 kotlin-logging = "8.0.7"
-groovy = "4.0.33"
+groovy = "6.0.1"
 
 [libraries]
 mcp-kotlin-server = { module = "io.modelcontextprotocol:kotlin-sdk-server", version.ref = "mcp-kotlin" }
