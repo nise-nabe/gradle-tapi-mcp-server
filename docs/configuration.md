@@ -16,7 +16,7 @@ instead:
 > DNS-rebinding protections, not authentication.
 
 ```bash
-java -jar gradle-tapi-mcp-server-0.18.4.jar \
+java -jar gradle-tapi-mcp-server-0.18.5.jar \
   --transport=streamable-http --host=127.0.0.1 --port=8080 --path=/mcp
 ```
 
