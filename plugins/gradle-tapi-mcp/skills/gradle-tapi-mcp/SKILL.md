@@ -80,7 +80,7 @@ Cursor の `mcp_get_tools` 利用時:
 
 MCP の結果で brief を作るときは、ファイルから得た **宣言** と MCP の **実行時** を混同しない。
 
-**`gradleUserHome` をエージェントが歩かない。** `gradle_get_build_environment` が返すパスや `~/.gradle/caches` / `wrapper/dists` / `jdks` を `ls` / Read してバージョンやソースを探さない。キャッシュ探索はサーバーが行う。ツール引数 `gradleUserHome` はサーバーのキャッシュホーム上書きであり、調査対象ディレクトリではない。詳細は [別バージョン・非依存のソース](#別バージョン非依存のソース)。
+**`gradleUserHome` をエージェントが歩かない。** `gradle_get_build_environment` が返すパスや `~/.gradle/caches` / `wrapper/dists` / `jdks` を `ls` / Read してバージョンやソースを探さない。キャッシュ探索はサーバーが行う。ツール引数 `gradleUserHome` は接続中プロジェクトのキャッシュホームと一致する場合だけ受け付けられ、調査対象ディレクトリではない。詳細は [別バージョン・非依存のソース](#別バージョン非依存のソース)。
 
 ## ツール早見表
 

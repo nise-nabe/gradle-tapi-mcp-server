@@ -1,6 +1,9 @@
 package com.example.gradle.mcp.dependency
 
 import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.util.zip.ZipFile
 
 data class KeepSetMember(
@@ -26,7 +29,7 @@ object SourcesJarCorpus {
      * [MAX_MEMBER_UNCOMPRESSED_BYTES].
      */
     internal const val MAX_SOURCE_FILE_BYTES = 2L * 1024 * 1024
-    private const val MAX_MEMBER_UNCOMPRESSED_BYTES = 256L * 1024 * 1024
+    internal const val MAX_MEMBER_UNCOMPRESSED_BYTES = 256L * 1024 * 1024
 
     fun isSourceFile(name: String): Boolean {
         val ext = name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
@@ -111,28 +114,88 @@ object SourceTreeCorpus {
         buildList { forEachDocument(member, ::add) }
 
     fun forEachDocument(member: KeepSetMember, consume: (SourceDocument) -> Unit) {
+        forEachDocument(
+            member = member,
+            maxTotalBytes = SourcesJarCorpus.MAX_MEMBER_UNCOMPRESSED_BYTES,
+            maxFileBytes = SourcesJarCorpus.MAX_SOURCE_FILE_BYTES,
+            consume = consume,
+        )
+    }
+
+    /**
+     * Directory trees are client-selected inside a server-side boundary, but their
+     * contents are still mutable host state. Walk them without following links:
+     * a symlink inside the tree must not turn an allowed root into read access
+     * outside it, and skipping links also removes symlink cycles from the traversal.
+     */
+    internal fun forEachDocument(
+        member: KeepSetMember,
+        maxTotalBytes: Long,
+        maxFileBytes: Long,
+        consume: (SourceDocument) -> Unit,
+    ) {
         val root = member.sourceRoot
         if (!root.isDirectory) {
             return
         }
-        val rootPath = root.toPath()
-        root.walkTopDown()
-            .filter { it.isFile && SourcesJarCorpus.isSourceFile(it.name) }
-            .forEach { file ->
-                if (file.length() > SourcesJarCorpus.MAX_SOURCE_FILE_BYTES) {
-                    System.err.println(
-                        "Skipping ${SourcesJarCorpus.logSafe(file.name)}: exceeds the per-file corpus limit",
-                    )
-                    return@forEach
-                }
-                val relative = rootPath.relativize(file.toPath()).toString().replace('\\', '/')
-                consume(
-                    SourceDocument(
-                        gav = member.gav,
-                        path = relative,
-                        text = file.readText(Charsets.UTF_8),
-                    ),
+        require(maxTotalBytes >= 0) { "maxTotalBytes must be non-negative" }
+        require(maxFileBytes >= 0 && maxFileBytes < Int.MAX_VALUE) {
+            "maxFileBytes must be non-negative and smaller than Int.MAX_VALUE"
+        }
+        val rootPath = root.canonicalFile.toPath()
+        var totalBytes = 0L
+        var exhausted = false
+        forEachSourceFileNoFollow(
+            rootPath = rootPath,
+            shouldStop = { exhausted },
+            onUnreadable = { path ->
+                System.err.println(
+                    "Skipping unreadable corpus path ${SourcesJarCorpus.logSafe(path.fileName?.toString() ?: path.toString())}",
                 )
+            },
+        ) { path, attrs ->
+            val name = path.fileName?.toString() ?: return@forEachSourceFileNoFollow
+            if (attrs.size() > maxFileBytes) {
+                System.err.println(
+                    "Skipping ${SourcesJarCorpus.logSafe(name)}: exceeds the per-file corpus limit",
+                )
+                return@forEachSourceFileNoFollow
             }
+            val rawBytes =
+                try {
+                    Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { input ->
+                        input.readNBytes(maxFileBytes.toInt() + 1)
+                    }
+                } catch (_: IOException) {
+                    System.err.println("Skipping unreadable corpus file ${SourcesJarCorpus.logSafe(name)}")
+                    return@forEachSourceFileNoFollow
+                } catch (_: SecurityException) {
+                    System.err.println("Skipping unreadable corpus file ${SourcesJarCorpus.logSafe(name)}")
+                    return@forEachSourceFileNoFollow
+                }
+            if (rawBytes.size.toLong() > maxFileBytes) {
+                System.err.println(
+                    "Skipping ${SourcesJarCorpus.logSafe(name)}: exceeds the per-file corpus limit",
+                )
+                return@forEachSourceFileNoFollow
+            }
+            if (rawBytes.size.toLong() > maxTotalBytes - totalBytes) {
+                System.err.println(
+                    "Stopping corpus extraction for ${member.sourceRoot.name}: " +
+                        "directory sources exceed the member corpus limit",
+                )
+                exhausted = true
+                return@forEachSourceFileNoFollow
+            }
+            totalBytes += rawBytes.size
+            val relative = rootPath.relativize(path).toString().replace('\\', '/')
+            consume(
+                SourceDocument(
+                    gav = member.gav,
+                    path = relative,
+                    text = String(rawBytes, Charsets.UTF_8),
+                ),
+            )
+        }
     }
 }

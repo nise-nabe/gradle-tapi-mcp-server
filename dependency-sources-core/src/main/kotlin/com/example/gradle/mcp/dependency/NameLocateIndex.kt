@@ -7,6 +7,7 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 
@@ -18,8 +19,14 @@ object IndexFormat {
      * v5: occurrence postings gap-encode lines and same-line columns within each document.
      * v6: corpus extraction size limits exclude oversized files; indexes built without
      *     them must rebuild so capped content is consistent.
+     * v7: directory corpus extraction no longer follows symlinks and applies the member
+     *     uncompressed cap; indexes built from escaped or uncapped trees must rebuild.
+     * v8: identifier tokenization includes Kotlin string-template expressions; indexes
+     *     built with template identifiers omitted must rebuild.
+     * v9: template tokenization is source-language aware, short templates include
+     *     backtick-escaped names, and fingerprints include the source root surface path.
      */
-    const val VERSION: Int = 6
+    const val VERSION: Int = 9
     const val MAGIC: Int = 0x4D445349 // MDSI
 }
 
@@ -283,12 +290,12 @@ class NameLocateIndex private constructor(
                 }
                 // Best-effort: an unmapped leftover (e.g. mmap'd postings.bin on
                 // Windows) is swept by the next writeTo instead of failing here.
-                backup.deleteRecursively()
+                deleteRecursivelyWithoutFollowingSymlinksBestEffort(backup)
             } else {
                 Files.move(tmp.toPath(), directory.toPath())
             }
         } catch (error: Exception) {
-            tmp.deleteRecursively()
+            deleteRecursivelyWithoutFollowingSymlinksBestEffort(tmp)
             throw error
         }
     }
@@ -311,7 +318,7 @@ class NameLocateIndex private constructor(
                     (it.name.startsWith(tmpPrefix) || it.name.startsWith(oldPrefix)) &&
                     it.lastModified() < staleBefore
             }
-            ?.forEach { it.deleteRecursively() }
+            ?.forEach { deleteRecursivelyWithoutFollowingSymlinksBestEffort(it) }
     }
 
     private fun writeDictionary(directory: File) {
@@ -398,7 +405,11 @@ class NameLocateIndex private constructor(
                 SourcesJarCorpus.forEachDocument(member) { doc ->
                     val docId = documents.size
                     documents.add(DocMeta(doc.gav, doc.path))
-                    IdentifierLexer.tokenizeSpans(doc.text, tokenMode) { start, end, line, column ->
+                    IdentifierLexer.tokenizeSpans(
+                        doc.text,
+                        tokenMode,
+                        recognizeStringTemplates = IdentifierLexer.usesKotlinStringTemplates(doc.path),
+                    ) { start, end, line, column ->
                         val nameId = dictionary.internSpan(doc.text, start, end)
                         ensurePostingEncoder(nameId).add(docId, line, column)
                     }
@@ -515,7 +526,13 @@ class NameLocateIndex private constructor(
             if (expectedFingerprint != null && manifest.fingerprint != expectedFingerprint) return null
             val tokenMode = runCatching { TokenMode.parse(manifest.tokenMode) }.getOrNull() ?: return null
             if (expectedTokenMode != null && tokenMode != expectedTokenMode) return null
-            return runCatching { readBins(directory, manifest, tokenMode) }.getOrNull()
+            return try {
+                readBins(directory, manifest, tokenMode)
+            } catch (error: IOException) {
+                null
+            } catch (error: IllegalArgumentException) {
+                null
+            }
         }
 
         private fun readBins(
@@ -661,36 +678,42 @@ object KeepSetFingerprint {
     }
 
     private fun appendFileFingerprint(digest: MessageDigest, file: File) {
+        // A symlinked source root is canonicalized for traversal, but its surface path
+        // remains part of the indexing contract: single-file roots use that name as the
+        // indexed document path, and readers report the caller-selected root. Include it
+        // before the canonical target so renaming the selected link invalidates the cache.
+        digest.update(file.absoluteFile.absolutePath.toByteArray(Charsets.UTF_8))
+        digest.update(0)
+        val canonicalFile =
+            try {
+                file.canonicalFile
+            } catch (error: IOException) {
+                digest.update("missing".toByteArray(Charsets.UTF_8))
+                return
+            }
         val attrs =
             try {
-                Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
+                Files.readAttributes(canonicalFile.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
             } catch (error: IOException) {
                 digest.update("missing".toByteArray(Charsets.UTF_8))
                 return
             }
         val buffer = ByteArray(64 * 1024)
         if (attrs.isRegularFile) {
-            appendRegularFileFingerprint(digest, file, attrs.size(), buffer)
+            appendRegularFileFingerprint(digest, canonicalFile, attrs.size(), buffer)
             return
         }
-        digest.update(file.absolutePath.toByteArray(Charsets.UTF_8))
+        if (!attrs.isDirectory) {
+            digest.update(canonicalFile.absolutePath.toByteArray(Charsets.UTF_8))
+            return
+        }
+        digest.update(canonicalFile.absolutePath.toByteArray(Charsets.UTF_8))
         digest.update(0)
-        file.walkTopDown()
-            .mapNotNull { child ->
-                val childAttrs =
-                    try {
-                        Files.readAttributes(child.toPath(), BasicFileAttributes::class.java)
-                    } catch (error: IOException) {
-                        null
-                    }
-                if (childAttrs != null && childAttrs.isRegularFile &&
-                    SourcesJarCorpus.isSourceFile(child.name)
-                ) {
-                    child to childAttrs
-                } else {
-                    null
-                }
-            }
+        val children = ArrayList<Pair<File, BasicFileAttributes>>()
+        forEachSourceFileNoFollow(canonicalFile.toPath()) { child, childAttrs ->
+            children.add(child.toFile() to childAttrs)
+        }
+        children
             .sortedBy { it.first.absolutePath }
             .forEach { (child, childAttrs) ->
                 appendRegularFileFingerprint(digest, child, childAttrs.size(), buffer)
@@ -708,7 +731,7 @@ object KeepSetFingerprint {
         digest.update(size.toString().toByteArray(Charsets.UTF_8))
         digest.update(0)
         try {
-            Files.newInputStream(file.toPath()).use { input ->
+            Files.newInputStream(file.toPath(), LinkOption.NOFOLLOW_LINKS).use { input ->
                 while (true) {
                     val read = input.read(buffer)
                     if (read < 0) break

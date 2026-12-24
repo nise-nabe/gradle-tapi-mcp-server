@@ -14,6 +14,8 @@ import java.io.DataOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
+import java.nio.file.LinkOption
 import kotlin.random.Random
 
 class GapEliasDeltaCodecTest {
@@ -371,6 +373,103 @@ class IdentifierLexerTest {
     }
 
     @Test
+    fun `idents indexes simple and long string template expressions`() {
+        val source = "val s = \"prefix \$foo suffix \${bar.baz()}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "foo", "bar", "baz")
+    }
+
+    @Test
+    fun `idents excludes escaped dollar templates in quoted strings`() {
+        val source = "val s = \"\\\$foo\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s")
+    }
+
+    @Test
+    fun `idents indexes nested template expressions but not nested string literal content`() {
+        val source = "val s = \"\${foo(\"notCode\") + bar}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "foo", "bar")
+    }
+
+    @Test
+    fun `idents keeps scanning template expressions across nested braces`() {
+        val source = "val s = \"\${listOf(1).map { it + foo }.sum()}\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "listOf", "map", "it", "foo", "sum")
+    }
+
+    @Test
+    fun `idents indexes raw string templates with source positions`() {
+        val triple = "\"\"\""
+        val source =
+            "val s = ${triple}line one\n" +
+                "raw \$foo\n" +
+                "long \${bar.baz()}\n" +
+                "end${triple}\n" +
+                "val After = 1\n"
+
+        val occurrences = IdentifierLexer.tokenize(source, TokenMode.IDENTS)
+
+        occurrences.map { it.name } shouldContainExactly listOf("val", "s", "foo", "bar", "baz", "val", "After")
+        occurrences.first { it.name == "foo" }.line shouldBe 2
+        occurrences.first { it.name == "bar" }.line shouldBe 3
+        occurrences.first { it.name == "After" }.line shouldBe 5
+    }
+
+
+
+    @Test
+    fun `idents indexes short templates using backtick escaped names`() {
+        val source = "val `strange name` = 1\n" +
+            "val s = \"" + '$' + "`strange name`\"\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "strange name", "val", "s", "strange name")
+    }
+
+
+    @Test
+    fun `idents recovers after malformed short backtick templates`() {
+        val source = "val s = \"" + '$' + "`unclosed\"\n" +
+            "val After = 1\n"
+
+        val idents = IdentifierLexer.tokenize(source, TokenMode.IDENTS).map { it.name }
+
+        idents shouldContainExactly listOf("val", "s", "val", "After")
+    }
+
+    @Test
+    fun `java string literals do not enable template parsing`() {
+        val source = "class Java {\n  String s = \"\${\";\n  void After() {}\n}\n"
+
+        val idents = IdentifierLexer.tokenize(
+            source,
+            TokenMode.IDENTS,
+            recognizeStringTemplates = false,
+        ).map { it.name }
+
+        idents shouldContainExactly listOf("class", "Java", "String", "s", "void", "After")
+    }
+
+    @Test
+    fun `string template parsing is enabled only for kotlin source paths`() {
+        IdentifierLexer.usesKotlinStringTemplates("Example.java") shouldBe false
+        IdentifierLexer.usesKotlinStringTemplates("Example.kt") shouldBe true
+        IdentifierLexer.usesKotlinStringTemplates("script.kts") shouldBe true
+    }
+
+    @Test
     fun `span tokens match string token positions`() {
         val triple = "\"\"\""
         val source =
@@ -378,6 +477,7 @@ class IdentifierLexerTest {
                 "class Bar {\n" +
                 "  val msg = ${triple}hidden text${triple}\n" +
                 "  fun `strange name`() {}\n" +
+                "  val templated = \"\${foo.bar()} \$baz\"\n" +
                 "}\n"
         for (mode in TokenMode.entries) {
             val strings = IdentifierLexer.tokenize(source, mode)
@@ -1046,6 +1146,47 @@ class NameLocateIndexTest {
         inflightTmp.exists() shouldBe true
         indexDir.exists() shouldBe true
         NameLocateIndex.tryLoad(indexDir, fingerprint, TokenMode.ALL).trackForClose().shouldNotBeNull()
+    }
+
+    @Test
+    fun `backup cleanup does not follow directory symlinks`() {
+        val sources = File(tempDir, "src-backup-symlink").apply { mkdirs() }
+        File(sources, "A.kt").writeText("fun Foo() {}")
+        val members = listOf(KeepSetMember(gav = "g:a:1", sourceRoot = sources))
+        val fingerprint = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", members)
+        val index = NameLocateIndex.build(members, TokenMode.ALL, fingerprint, "explicit")
+        val indexDir = File(tempDir, "idx-backup-symlink")
+        index.writeTo(indexDir)
+        val victimDir = File(tempDir, "backup-victim").apply { mkdirs() }
+        val victimFile = File(victimDir, "keep.txt").apply { writeText("keep") }
+        Files.createSymbolicLink(File(indexDir, "escape").toPath(), victimDir.toPath())
+
+        index.writeTo(indexDir)
+
+        victimFile.exists() shouldBe true
+    }
+
+    @Test
+    fun `stale sibling cleanup does not follow directory symlinks`() {
+        val sources = File(tempDir, "src-stale-symlink").apply { mkdirs() }
+        File(sources, "A.kt").writeText("fun Foo() {}")
+        val members = listOf(KeepSetMember(gav = "g:a:1", sourceRoot = sources))
+        val fingerprint = KeepSetFingerprint.compute(TokenMode.ALL, "explicit", members)
+        val index = NameLocateIndex.build(members, TokenMode.ALL, fingerprint, "explicit")
+        val indexDir = File(tempDir, "idx-stale-symlink")
+        index.writeTo(indexDir)
+        val victimDir = File(tempDir, "stale-victim").apply { mkdirs() }
+        val victimFile = File(victimDir, "keep.txt").apply { writeText("keep") }
+        val staleOld = File(tempDir, "idx-stale-symlink.old-222")
+        Files.createSymbolicLink(staleOld.toPath(), victimDir.toPath())
+        victimDir.setLastModified(
+            System.currentTimeMillis() - NameLocateIndex.STALE_SIBLING_AGE_MS - 60_000,
+        ) shouldBe true
+
+        index.writeTo(indexDir)
+
+        victimFile.exists() shouldBe true
+        Files.exists(staleOld.toPath(), LinkOption.NOFOLLOW_LINKS) shouldBe false
     }
 
     @Test
