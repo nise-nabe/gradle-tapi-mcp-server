@@ -2,6 +2,7 @@ package com.example.gradle.mcp.connection
 
 import com.example.gradle.mcp.protocol.McpErrorCode
 import com.example.gradle.mcp.protocol.McpException
+import com.example.gradle.mcp.protocol.ToolingCancellation
 import org.gradle.tooling.GradleConnector
 import org.gradle.tooling.ProjectConnection
 import org.gradle.tooling.events.OperationType
@@ -13,11 +14,18 @@ class GradleConnectionManager(
     private val connectionOpener: (ConnectionConfig, File, ConnectHooks) -> Pair<ProjectConnection, BuildEnvironmentSnapshot?> =
         Companion::openConnection,
 ) {
+    internal val lifecycleCoordinator = ProjectLifecycleCoordinator()
     private data class PooledConnection(
         val projectDirectory: File,
         val connection: ProjectConnection,
         val cachedEnvironment: BuildEnvironmentSnapshot?,
         val config: ConnectionConfig,
+    )
+
+    private data class InflightConnect(
+        val directory: File,
+        var count: Int,
+        val holderCounts: MutableMap<SessionProjectContext?, Int> = mutableMapOf(),
     )
 
     private val pool = ConcurrentHashMap<String, PooledConnection>()
@@ -32,19 +40,20 @@ class GradleConnectionManager(
     private val holders = ConcurrentHashMap<String, MutableSet<SessionProjectContext>>()
 
     /**
-     * Incremented inside `synchronized(pool)` on every [disconnectAll]. A connect
-     * that captured the epoch before connecting but reaches the pooling step after
-     * a disconnect-all has completed must not be pooled: the pool would otherwise
-     * retain a live connection after the caller observed "everything disconnected".
+     * Incremented inside `synchronized(pool)` on every [disconnectAll]. Startup
+     * auto-connect uses the epoch to avoid reporting a connection that was
+     * detached by a disconnect-all while it was still being established.
      */
     private var disconnectAllEpoch = 0L
 
     /**
-     * Canonical keys with a connect currently in flight (a first-time Gradle
-     * distribution download happens inside this window), so
-     * [status] can report `connecting` instead of a misleading `connected: false`.
+     * Canonical keys with connects currently in flight (a first-time Gradle
+     * distribution download happens inside this window), so [status] can report
+     * `connecting` instead of a misleading `connected: false`. Holder counts
+     * let one session's disconnect close only ambient or its own connect
+     * attempts rather than another session's connect.
      */
-    private val inflightConnects = ConcurrentHashMap<String, File>()
+    private val inflightConnects = mutableMapOf<String, InflightConnect>()
 
     fun ensureConnected(
         config: ConnectionConfig,
@@ -54,53 +63,107 @@ class GradleConnectionManager(
         val projectDir = validateProjectDirectory(config.projectDirectory)
         val key = ProjectDirectoryResolver.canonicalKey(projectDir)
         val normalizedConfig = config.copy(projectDirectory = projectDir.path)
+        val lease = lifecycleCoordinator.tryAcquire(
+            projectDir,
+            ProjectLifecycleCoordinator.LeaseKind.CONNECT,
+            onCancel = { hooks.cancellationTokenSource?.cancel() },
+        ) ?: throw lifecycleUnavailable(projectDir)
 
-        val epochAtStart = synchronized(pool) {
-            pool[key]?.let { existing ->
-                holder?.let { registerHolderLocked(key, it) }
-                return existingConnectionInfo(existing, normalizedConfig, projectDir, holder)
-            }
-            disconnectAllEpoch
-        }
-
-        inflightConnects[key] = projectDir
         try {
-            val (newConnection, snapshot) = connectionOpener(normalizedConfig, projectDir, hooks)
-            val newPooled = PooledConnection(
-                projectDirectory = projectDir,
-                connection = newConnection,
-                cachedEnvironment = snapshot,
-                config = normalizedConfig,
-            )
-
             synchronized(pool) {
-                if (disconnectAllEpoch != epochAtStart) {
-                    closeQuietly(newConnection)
-                    return ConnectionInfo(projectDir.path, "disconnected")
-                }
-                // Connect runs outside the pool lock. If that session was released
-                // during the window, do not pool a connection nobody can hold.
-                if (holder != null && holder.isReleased) {
-                    closeQuietly(newConnection)
-                    return ConnectionInfo(projectDir.path, "disconnected")
-                }
-                pool.putIfAbsent(key, newPooled)?.let { existing ->
-                    closeQuietly(newConnection)
+                pool[key]?.let { existing ->
                     holder?.let { registerHolderLocked(key, it) }
                     return existingConnectionInfo(existing, normalizedConfig, projectDir, holder)
                 }
-                holder?.let { registerHolderLocked(key, it) }
             }
-            return ConnectionInfo(projectDir.path, "connected")
+
+            synchronized(inflightConnects) {
+                inflightConnects.getOrPut(key) { InflightConnect(projectDir, 0) }.let { inflight ->
+                    inflight.count += 1
+                    inflight.holderCounts[holder] = (inflight.holderCounts[holder] ?: 0) + 1
+                }
+            }
+            try {
+                val (newConnection, snapshot) = connectionOpener(normalizedConfig, projectDir, hooks)
+                val newPooled = PooledConnection(
+                    projectDirectory = projectDir,
+                    connection = newConnection,
+                    cachedEnvironment = snapshot,
+                    config = normalizedConfig,
+                )
+
+                synchronized(pool) {
+                    if (lifecycleCoordinator.isStale(lease)) {
+                        closeQuietly(newConnection)
+                        return ConnectionInfo(projectDir.path, "disconnected")
+                    }
+                    // Connect runs outside the pool lock. If that session was released
+                    // during the window, do not pool a connection nobody can hold.
+                    if (holder != null && holder.isReleased) {
+                        closeQuietly(newConnection)
+                        return ConnectionInfo(projectDir.path, "disconnected")
+                    }
+                    pool.putIfAbsent(key, newPooled)?.let { existing ->
+                        closeQuietly(newConnection)
+                        holder?.let { registerHolderLocked(key, it) }
+                        return existingConnectionInfo(existing, normalizedConfig, projectDir, holder)
+                    }
+                    holder?.let { registerHolderLocked(key, it) }
+                }
+                return ConnectionInfo(projectDir.path, "connected")
+            } finally {
+                synchronized(inflightConnects) {
+                    inflightConnects[key]?.let { inflight ->
+                        inflight.count -= 1
+                        inflight.holderCounts[holder]?.let { holderCount ->
+                            if (holderCount <= 1) {
+                                inflight.holderCounts.remove(holder)
+                            } else {
+                                inflight.holderCounts[holder] = holderCount - 1
+                            }
+                        }
+                        if (inflight.count <= 0) {
+                            inflightConnects.remove(key)
+                        }
+                    }
+                }
+            }
         } finally {
-            inflightConnects.remove(key)
+            lease.close()
         }
     }
 
-    fun requireConnection(projectDirectory: File): ProjectConnection = borrowConnection(projectDirectory)
+    /**
+     * Admit a build start atomically with lifecycle close handling. The caller
+     * must complete registry admission before the returned block exits; after
+     * that, disconnect handling can see and cancel the registered build.
+     */
+    fun <T> withBuildAdmission(projectDirectory: File, block: () -> T): T {
+        val lease = lifecycleCoordinator.tryAcquire(
+            projectDirectory,
+            ProjectLifecycleCoordinator.LeaseKind.BUILD_ADMISSION,
+        ) ?: throw lifecycleUnavailable(projectDirectory)
+        return try {
+            borrowConnection(projectDirectory)
+            block()
+        } finally {
+            lease.close()
+        }
+    }
 
-    fun <T> withConnectionResult(projectDirectory: File, block: (ProjectConnection) -> T): T =
-        block(borrowConnection(projectDirectory))
+    fun <T> withConnectionResult(projectDirectory: File, block: (ProjectConnection) -> T): T {
+        val cancellationSource = ToolingCancellation.currentSource()
+        val lease = lifecycleCoordinator.tryAcquire(
+            projectDirectory,
+            ProjectLifecycleCoordinator.LeaseKind.CONNECTION,
+            onCancel = { cancellationSource?.cancel() },
+        ) ?: throw lifecycleUnavailable(projectDirectory)
+        return try {
+            block(borrowConnection(projectDirectory))
+        } finally {
+            lease.close()
+        }
+    }
 
     fun <T> withConnectionResult(block: (ProjectConnection) -> T): T =
         withConnectionResult(requireDefaultProjectDirectory(), block)
@@ -164,7 +227,7 @@ class GradleConnectionManager(
         }
     }
 
-    fun disconnect(
+    internal fun disconnect(
         projectDirectory: File? = null,
         session: SessionProjectContext? = null,
     ): ConnectionInfo? {
@@ -173,12 +236,41 @@ class GradleConnectionManager(
             // through detach() would drop all but the last handle.
             return disconnectAll().lastOrNull()
         }
-        val detached = detach(projectDirectory, session) ?: return null
-        detached.connection?.let { closeQuietly(it) }
-        return detached.info
+        return lifecycleCoordinator.withCloseLock {
+            val ticket = lifecycleCoordinator.beginClose(projectDirectory)
+            val detached = detach(projectDirectory, session)
+            if (detached == null) {
+                if (ticket != null && hasInflightConnect(projectDirectory, session)) {
+                    lifecycleCoordinator.cancelActive(
+                        ticket,
+                        kinds = setOf(ProjectLifecycleCoordinator.LeaseKind.CONNECT),
+                    )
+                    lifecycleCoordinator.resumeAdmissions(ticket)
+                    return@withCloseLock ConnectionInfo(projectDirectory.path, "disconnected")
+                }
+                ticket?.let(lifecycleCoordinator::abandonClose)
+                return@withCloseLock null
+            }
+            val connection = detached.connection
+            if (connection == null) {
+                ticket?.let(lifecycleCoordinator::abandonClose)
+            } else if (ticket == null) {
+                closeQuietly(connection)
+            } else {
+                lifecycleCoordinator.cancelActive(ticket)
+                lifecycleCoordinator.resumeAdmissions(ticket)
+                lifecycleCoordinator.closeWhenDrained(
+                    ticket,
+                    kinds = setOf(ProjectLifecycleCoordinator.LeaseKind.CONNECTION),
+                ) {
+                    closeQuietly(connection)
+                }
+            }
+            detached.info
+        }
     }
 
-    fun closeDetached(connection: ProjectConnection) {
+    internal fun closeDetached(connection: ProjectConnection) {
         closeQuietly(connection)
     }
 
@@ -188,6 +280,13 @@ class GradleConnectionManager(
      * it. Lets callers cancel running builds before the close (like the old
      * unconditional disconnect) while leaving a shared connection untouched.
      */
+    fun hasInflightConnect(directory: File, session: SessionProjectContext? = null): Boolean =
+        synchronized(inflightConnects) {
+            val inflight = inflightConnects[ProjectDirectoryResolver.canonicalKey(directory)]
+                ?: return@synchronized false
+            session == null || inflight.holderCounts.containsKey(session) || inflight.holderCounts.containsKey(null)
+        }
+
     fun disconnectWouldClosePool(directory: File, session: SessionProjectContext?): Boolean {
         val key = ProjectDirectoryResolver.canonicalKey(directory)
         return synchronized(pool) {
@@ -222,39 +321,65 @@ class GradleConnectionManager(
         }
         for (key in candidateKeys) {
             val directory = synchronized(pool) { pool[key]?.projectDirectory } ?: continue
-            var toClose: ProjectConnection? = null
-            try {
-                ProjectLifecycleLock.withProjectLock(directory) {
-                    toClose = synchronized(pool) {
-                        val holderSet = holders[key] ?: return@synchronized null
-                        if (!holderSet.remove(session)) {
-                            return@synchronized null
-                        }
-                        if (holderSet.isEmpty()) {
-                            holders.remove(key)
-                            if (closeUnheldConnections) {
-                                pool.remove(key)?.connection
+            lifecycleCoordinator.withCloseLock {
+                val ticket = lifecycleCoordinator.beginClose(directory)
+                var toClose: ProjectConnection? = null
+                var admissionsResumed = false
+                try {
+                    ProjectLifecycleLock.withProjectLock(directory) {
+                        toClose = synchronized(pool) {
+                            val holderSet = holders[key] ?: return@synchronized null
+                            if (!holderSet.remove(session)) {
+                                return@synchronized null
+                            }
+                            if (holderSet.isEmpty()) {
+                                holders.remove(key)
+                                if (closeUnheldConnections) {
+                                    pool.remove(key)?.connection
+                                } else {
+                                    // Shared long-lived server: the pooled
+                                    // connection outlives every session. A later
+                                    // session re-registers as holder through
+                                    // attachHolderIfConnected and reuses the warm
+                                    // connection instead of reconnecting.
+                                    null
+                                }
                             } else {
-                                // Shared long-lived server: the pooled
-                                // connection outlives every session. A later
-                                // session re-registers as holder through
-                                // attachHolderIfConnected and reuses the warm
-                                // connection instead of reconnecting.
                                 null
                             }
-                        } else {
-                            null
+                        }
+                        if (toClose != null && ticket != null) {
+                            lifecycleCoordinator.cancelActive(ticket)
+                            preparePhysicalClose(directory)
                         }
                     }
                     if (toClose != null) {
-                        preparePhysicalClose(directory)
+                        if (ticket != null) {
+                            lifecycleCoordinator.resumeAdmissions(ticket)
+                            admissionsResumed = true
+                        }
+                        beforePhysicalClose(directory)
+                    }
+                } finally {
+                    val connection = toClose
+                    if (connection != null) {
+                        if (ticket == null) {
+                            closeQuietly(connection)
+                        } else {
+                            if (!admissionsResumed) {
+                                lifecycleCoordinator.resumeAdmissions(ticket)
+                            }
+                            lifecycleCoordinator.closeWhenDrained(
+                                ticket,
+                                kinds = setOf(ProjectLifecycleCoordinator.LeaseKind.CONNECTION),
+                            ) {
+                                closeQuietly(connection)
+                            }
+                        }
+                    } else if (ticket != null && !admissionsResumed) {
+                        lifecycleCoordinator.abandonClose(ticket)
                     }
                 }
-                if (toClose != null) {
-                    beforePhysicalClose(directory)
-                }
-            } finally {
-                toClose?.let(::closeQuietly)
             }
         }
     }
@@ -310,10 +435,23 @@ class GradleConnectionManager(
         }
     }
 
-    fun disconnectAll(): List<ConnectionInfo> {
-        return detachAll().map { detached ->
-            detached.connection?.let { closeQuietly(it) }
-            detached.info
+    internal fun disconnectAll(): List<ConnectionInfo> {
+        return lifecycleCoordinator.withCloseLock {
+            val ticket = lifecycleCoordinator.beginClose(null)
+            val detached = detachAll()
+            if (ticket == null) {
+                detached.forEach { it.connection?.let(::closeQuietly) }
+            } else {
+                lifecycleCoordinator.cancelActive(ticket)
+                lifecycleCoordinator.resumeAdmissions(ticket)
+                lifecycleCoordinator.closeWhenDrained(
+                    ticket,
+                    kinds = setOf(ProjectLifecycleCoordinator.LeaseKind.CONNECTION),
+                ) {
+                    detached.forEach { it.connection?.let(::closeQuietly) }
+                }
+            }
+            detached.map { it.info }
         }
     }
 
@@ -383,9 +521,11 @@ class GradleConnectionManager(
             return connectionStatus(projectDirectory, refresh, isBuildActive).toResponseMap()
         }
         val default = defaultProjectDirectory()
-        val connectingOnly = inflightConnects.entries
-            .filter { it.key !in pool.keys }
-            .map { (_, dir) ->
+        val connectingOnly = synchronized(inflightConnects) {
+            inflightConnects.values.map { it.directory }
+        }
+            .filter { ProjectDirectoryResolver.canonicalKey(it) !in pool.keys }
+            .map { dir ->
                 ConnectionStatus(connected = false, projectDirectory = dir.path, connecting = true)
             }
         val connections = (
@@ -538,7 +678,7 @@ class GradleConnectionManager(
             }
         return ConnectionStatus(
             connected = pooled != null,
-            connecting = inflightConnects.containsKey(key),
+            connecting = hasInflightConnect(projectDirectory),
             projectDirectory = projectDirectory.path,
             gradleVersion = env?.gradleVersion,
             versionInfo = env?.versionInfo,
@@ -547,6 +687,13 @@ class GradleConnectionManager(
             runtimeStackAvailable = env != null,
         )
     }
+
+    private fun lifecycleUnavailable(projectDirectory: File): McpException =
+        McpException(
+            McpErrorCode.NOT_CONNECTED,
+            "Not connected to Gradle project: ${projectDirectory.path}, or its connection lifecycle is closing. " +
+                "Call gradle_connect after the lifecycle close completes.",
+        )
 
     private fun borrowConnection(projectDirectory: File): ProjectConnection {
         val key = ProjectDirectoryResolver.canonicalKey(projectDirectory)
@@ -592,7 +739,9 @@ class GradleConnectionManager(
             if (pooled == null || isBuildActive(projectDirectory)) {
                 null
             } else {
-                refreshEnvironmentIfMissing(pooled.projectDirectory, pooled.connection)
+                withConnectionResult(pooled.projectDirectory) { connection ->
+                    refreshEnvironmentIfMissing(pooled.projectDirectory, connection)
+                }
             }
         }
 

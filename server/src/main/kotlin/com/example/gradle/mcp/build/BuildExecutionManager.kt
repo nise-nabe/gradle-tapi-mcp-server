@@ -4,6 +4,7 @@ import com.example.gradle.mcp.build.persistence.BuildRecordStore
 import com.example.gradle.mcp.cache.CompletedBuildSnapshot
 import com.example.gradle.mcp.connection.GradleConnectionManager
 import com.example.gradle.mcp.connection.ProjectDirectoryScope
+import com.example.gradle.mcp.connection.ProjectLifecycleCoordinator
 import com.example.gradle.mcp.connection.ProjectLifecycleLock
 import com.example.gradle.mcp.model.OutputLimitOptions
 import com.example.gradle.mcp.protocol.McpErrorCode
@@ -30,8 +31,10 @@ import java.util.concurrent.TimeUnit
  *
  * Locking contract:
  * - Per-project mutations run under [ProjectLifecycleLock.withProjectLock].
- * - disconnect-all/shutdown run under [ProjectLifecycleLock.global] and must
- *   not take per-project locks inside (see [BuildRunner.QueueDrain]).
+ * - Build admission and registry mutation share a lifecycle admission lease;
+ *   lifecycle close drains that short critical section before scanning builds.
+ * - Executor shutdown is coordinated under [ProjectLifecycleLock.global] and
+ *   must not take per-project locks inside (see [BuildRunner.QueueDrain]).
  */
 class BuildExecutionManager(
     private val connectionManager: GradleConnectionManager,
@@ -48,24 +51,24 @@ class BuildExecutionManager(
     ): Map<String, Any?> {
         val projectDirectory = request.projectDirectory
 
-        ProjectLifecycleLock.withProjectLock(projectDirectory) {
-            // The connection check runs under the project lock because
-            // disconnect takes the same lock: a build enqueued between an
-            // outside-the-lock check and enqueue would be stranded after
-            // disconnect cancels the existing queue.
-            connectionManager.requireConnection(projectDirectory)
-            if (!registry.hasRunningBuild(projectDirectory) && !registry.hasQueuedBuild(projectDirectory)) {
-                val start = newBuildStart(request, notifier, queued = false)
-                return startImmediately(start, request, projectDirectory)
+        return ProjectLifecycleLock.withProjectLock(projectDirectory) {
+            // The connection admission and registry mutation share one
+            // lifecycle lease. A lifecycle close either waits for this short
+            // admission to finish or rejects it before a build can escape
+            // cancellation tracking.
+            connectionManager.withBuildAdmission(projectDirectory) {
+                if (!registry.hasRunningBuild(projectDirectory) && !registry.hasQueuedBuild(projectDirectory)) {
+                    val start = newBuildStart(request, notifier, queued = false)
+                    startImmediately(start, request, projectDirectory)
+                } else if (!queueIfBusy) {
+                    throw buildAlreadyRunningForProjectException(projectDirectory)
+                } else if (registry.projectQueue.count(projectDirectory) >= MAX_QUEUED_PER_PROJECT) {
+                    throw buildQueueFullException(projectDirectory)
+                } else {
+                    val start = newBuildStart(request, notifier, queued = true)
+                    enqueueBackground(start, request, projectDirectory)
+                }
             }
-            if (!queueIfBusy) {
-                throw buildAlreadyRunningForProjectException(projectDirectory)
-            }
-            if (registry.projectQueue.count(projectDirectory) >= MAX_QUEUED_PER_PROJECT) {
-                throw buildQueueFullException(projectDirectory)
-            }
-            val start = newBuildStart(request, notifier, queued = true)
-            return enqueueBackground(start, request, projectDirectory)
         }
     }
 
@@ -215,10 +218,10 @@ class BuildExecutionManager(
         registry.hasQueuedBuild(projectDirectory)
 
     /**
-     * Cancellation-only first half of disconnect handling. The caller must hold
-     * the lifecycle lock for [projectDirectory] (or the global lock when it is
-     * null) so new builds cannot be admitted before the connection close becomes
-     * visible. This method must not wait for workers.
+     * Cancellation-only first half of disconnect handling. Lifecycle close
+     * orchestration must already have rejected new build admissions and drained
+     * in-flight admission critical sections (or serialized them with the
+     * project lock) before this scan runs. This method must not wait for workers.
      */
     fun prepareDisconnect(projectDirectory: File? = null) {
         registry.records.values
@@ -277,7 +280,32 @@ class BuildExecutionManager(
         completeDisconnect(projectDirectory)
     }
 
-    fun shutdown() {
+    /**
+     * Shut down build execution after closing terminal lifecycle admission.
+     * Connection close orchestration invokes [shutdownBuildsAfterLifecycleDrain]
+     * directly when it already owns the terminal close critical section.
+     */
+    internal fun shutdown() {
+        val coordinator = connectionManager.lifecycleCoordinator
+        coordinator.withCloseLock {
+            val ticket = coordinator.beginClose(null, terminal = true)
+            if (ticket != null) {
+                coordinator.cancelActive(ticket)
+                coordinator.awaitDrained(
+                    ticket,
+                    kinds = setOf(ProjectLifecycleCoordinator.LeaseKind.BUILD_ADMISSION),
+                )
+            }
+            shutdownBuildsAfterLifecycleDrain()
+        }
+    }
+
+    /**
+     * Cancellation and executor shutdown once lifecycle admission has already
+     * been closed by the caller. Keeping this separate lets connection close
+     * orchestration use one admission fence for builds and connections.
+     */
+    internal fun shutdownBuildsAfterLifecycleDrain() {
         val executorToAwait = synchronized(ProjectLifecycleLock.global()) {
             runner.markQueuedBuildsCancelled("Server shutting down")
             runner.markRunningBuildsCancelled()
@@ -388,17 +416,15 @@ class BuildExecutionManager(
     }
 
     private fun registerImmediateBuildStart(start: BuildStart, projectDirectory: File): String {
-        ProjectLifecycleLock.withProjectLock(projectDirectory) {
-            // Under the project lock for the same reason as startBackground:
-            // a disconnect must not interleave between this check and record
-            // registration.
-            connectionManager.requireConnection(projectDirectory)
-            if (registry.hasActiveBuild(projectDirectory)) {
-                throw buildAlreadyRunningForProjectException(projectDirectory)
+        return ProjectLifecycleLock.withProjectLock(projectDirectory) {
+            connectionManager.withBuildAdmission(projectDirectory) {
+                if (registry.hasActiveBuild(projectDirectory)) {
+                    throw buildAlreadyRunningForProjectException(projectDirectory)
+                }
+                registry.records[start.record.id] = start.record
+                registry.pruneCompletedBuilds()
+                start.record.id
             }
-            registry.records[start.record.id] = start.record
-            registry.pruneCompletedBuilds()
-            return start.record.id
         }
     }
 
