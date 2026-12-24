@@ -4,7 +4,9 @@ import com.example.gradle.mcp.cache.lastMcpBuildInsight
 import com.example.gradle.mcp.connection.ConnectionConfig
 import com.example.gradle.mcp.connection.GradleConnectionManager
 import com.example.gradle.mcp.connection.ProjectDirectoryScope
+import com.example.gradle.mcp.connection.ProjectLifecycleCoordinator
 import com.example.gradle.mcp.connection.SessionProjectContext
+import com.example.gradle.mcp.connection.closePhysicalConnections
 import com.example.gradle.mcp.model.OutputLimitOptions
 import com.example.gradle.mcp.protocol.McpErrorCode
 import com.example.gradle.mcp.protocol.McpException
@@ -184,6 +186,45 @@ class BuildExecutionManagerCancelTest {
         }
         notConnected.code shouldBe McpErrorCode.NOT_CONNECTED
         notConnected.message.shouldContain(testProjectDirectory.path)
+    }
+
+    @Test
+    fun `close waits for build admission before scanning builds`(@TempDir project: File) {
+        val connectionManager = GradleConnectionManager()
+        connectionManager.seedNoopConnection(project)
+        val scopedManager = BuildExecutionManager(connectionManager)
+        val admissionLease = connectionManager.lifecycleCoordinator.tryAcquire(
+            project,
+            ProjectLifecycleCoordinator.LeaseKind.BUILD_ADMISSION,
+        )
+        admissionLease.shouldNotBeNull()
+
+        val closeThread = Thread {
+            closePhysicalConnections(
+                connectionManager = connectionManager,
+                buildExecutionManager = scopedManager,
+                projectDirectory = project,
+                detachConnections = {
+                    listOfNotNull(connectionManager.detach(project))
+                },
+            )
+        }.apply { isDaemon = true }
+        closeThread.start()
+
+        val admittedBuild = testBuildRecord(
+            id = "admitted-during-close",
+            tracker = runningTracker(),
+            projectDirectory = project.absolutePath,
+        )
+        scopedManager.seedRunningBuildForTests(admittedBuild)
+        admittedBuild.cancellationRequested.shouldBeFalse()
+
+        admissionLease.close()
+        closeThread.join(5_000)
+
+        closeThread.isAlive.shouldBeFalse()
+        admittedBuild.cancellationRequested.shouldBeTrue()
+        scopedManager.shutdown()
     }
 
     @Test
