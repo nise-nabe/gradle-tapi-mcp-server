@@ -291,7 +291,8 @@ public final class ResolutionResultMapper {
                     project.getDisplayName(),
                     null,
                     project.getProjectPath(),
-                    null
+                    null,
+                    buildTreePath(project)
             );
         }
         return new DefaultMcpResolvedComponentIdentity(id.getDisplayName(), null, null, null);
@@ -320,8 +321,14 @@ public final class ResolutionResultMapper {
             return "m:" + moduleCoordinate(identity);
         }
         if (identity.getModule() != null) {
-            // Project components carry the project path in the module slot.
-            return "p:" + identity.getModule();
+            // Project components carry the project path in the module slot. The
+            // build-tree path additionally distinguishes the same project path in
+            // different included builds; older Gradle versions fall back to the
+            // project-local path because they cannot expose that identity.
+            String buildTreePath = identity.getBuildTreePath();
+            return "p:" + (buildTreePath == null || buildTreePath.isBlank()
+                    ? identity.getModule()
+                    : buildTreePath);
         }
         return "d:" + identity.getDisplayName();
     }
@@ -337,9 +344,21 @@ public final class ResolutionResultMapper {
             return "m:" + module.getGroup() + ":" + module.getModule() + ":" + version;
         }
         if (id instanceof ProjectComponentIdentifier project) {
-            return "p:" + project.getProjectPath();
+            String buildTreePath = buildTreePath(project);
+            return "p:" + (buildTreePath == null ? project.getProjectPath() : buildTreePath);
         }
         return "d:" + id.getDisplayName();
+    }
+
+    private static String buildTreePath(ProjectComponentIdentifier project) {
+        try {
+            String path = project.getBuildTreePath();
+            return path == null || path.isBlank() ? null : path;
+        } catch (NoSuchMethodError ignored) {
+            // Older Gradle runtime classes do not expose build-tree paths. Keep
+            // project-local behavior there instead of failing the whole query.
+            return null;
+        }
     }
 
     private static String moduleCoordinate(McpResolvedComponentIdentity identity) {

@@ -112,6 +112,9 @@ internal object DependencyResolutionSerializers {
             put("group", identity.group)
             put("module", identity.module)
             put("version", identity.version)
+            identity.buildTreePath?.takeIf { it.isNotBlank() }?.let {
+                put("buildTreePath", it)
+            }
         }
     }
 

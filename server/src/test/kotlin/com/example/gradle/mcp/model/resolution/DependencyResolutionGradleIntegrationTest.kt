@@ -99,6 +99,42 @@ class DependencyResolutionGradleIntegrationTest {
     }
 
     @Test
+    fun `distinguishes same project paths from different included builds`() {
+        writeCompositeFixture(projectDir)
+        GradleConnector.newConnector()
+            .forProjectDirectory(projectDir.toFile())
+            .useGradleVersion("9.9.4")
+            .connect()
+            .use { connection ->
+                val model = fetchDependencyResolution(
+                    connection,
+                    DependencyResolutionQuery(
+                        projectPath = null,
+                        configuration = "runtimeClasspath",
+                        dependency = null,
+                        maxDependencies = 0,
+                        maxComponents = 0,
+                        includeAttributes = false,
+                        includeOutgoingVariants = false,
+                        maxConfigurations = 0,
+                        prepareTasks = emptyList(),
+                    ),
+                )
+
+                val selectedProjects = model.dependencies
+                    .mapNotNull { it.selected }
+                    .filter { it.module == ":app" }
+                selectedProjects.size shouldBe 2
+                selectedProjects.map { it.buildTreePath }.toSet().size shouldBe 2
+                model.components.map { it.id }
+                    .filter { it.module == ":app" }
+                    .map { it.buildTreePath }
+                    .toSet()
+                    .size shouldBe 2
+            }
+    }
+
+    @Test
     fun `rejects an unknown subproject path`() {
         writeFixture(projectDir)
         GradleConnector.newConnector()
@@ -161,6 +197,59 @@ private fun writeFixture(projectDir: Path) {
         plugins {
             `java-library`
         }
+        """.trimIndent(),
+    )
+}
+
+private fun writeCompositeFixture(projectDir: Path) {
+    Files.writeString(
+        projectDir.resolve("settings.gradle.kts"),
+        """
+        rootProject.name = "composite-resolution-fixture"
+        includeBuild("included-one")
+        includeBuild("included-two")
+        """.trimIndent(),
+    )
+    Files.writeString(
+        projectDir.resolve("gradle.properties"),
+        "org.gradle.parallel=true\norg.gradle.isolated-projects=true\norg.gradle.configuration-cache=true\n",
+    )
+    Files.writeString(
+        projectDir.resolve("build.gradle.kts"),
+        """
+        plugins {
+            java
+        }
+
+        dependencies {
+            implementation("com.example.one:app:1.0")
+            implementation("com.example.two:app:1.0")
+        }
+        """.trimIndent(),
+    )
+    writeIncludedBuild(projectDir, "included-one", "com.example.one")
+    writeIncludedBuild(projectDir, "included-two", "com.example.two")
+}
+
+private fun writeIncludedBuild(projectDir: Path, directoryName: String, group: String) {
+    val buildDir = projectDir.resolve(directoryName)
+    Files.createDirectories(buildDir.resolve("app"))
+    Files.writeString(
+        buildDir.resolve("settings.gradle.kts"),
+        """
+        rootProject.name = "$directoryName"
+        include("app")
+        """.trimIndent(),
+    )
+    Files.writeString(
+        buildDir.resolve("app/build.gradle.kts"),
+        """
+        plugins {
+            `java-library`
+        }
+
+        group = "$group"
+        version = "1.0"
         """.trimIndent(),
     )
 }

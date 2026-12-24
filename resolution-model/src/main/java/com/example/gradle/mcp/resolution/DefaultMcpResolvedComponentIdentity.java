@@ -7,12 +7,24 @@ public final class DefaultMcpResolvedComponentIdentity implements McpResolvedCom
     private final String group;
     private final String module;
     private final String version;
+    private final String buildTreePath;
 
     public DefaultMcpResolvedComponentIdentity(String displayName, String group, String module, String version) {
+        this(displayName, group, module, version, null);
+    }
+
+    public DefaultMcpResolvedComponentIdentity(
+            String displayName,
+            String group,
+            String module,
+            String version,
+            String buildTreePath
+    ) {
         this.displayName = displayName;
         this.group = group;
         this.module = module;
         this.version = version;
+        this.buildTreePath = buildTreePath;
     }
 
     @Override
@@ -33,5 +45,10 @@ public final class DefaultMcpResolvedComponentIdentity implements McpResolvedCom
     @Override
     public String getVersion() {
         return version;
+    }
+
+    @Override
+    public String getBuildTreePath() {
+        return buildTreePath;
     }
 }
